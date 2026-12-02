@@ -16,7 +16,7 @@ describe('official season graphics data', () => {
     result.lineup.forEach((player) => {
       const official = season2026Honours[league].bestEight.find((entry) => entry.name === player.name);
       expect(player.playerId).toBe(official.playerId);
-      expect(player.logoUrl).toBe('');
+      expect(player.logoUrl).not.toBe('');
     });
   });
 
@@ -49,6 +49,17 @@ describe('official season graphics data', () => {
       category: 'Najlepszy asystent', name: 'Karol Bujalski', stat: '14 asyst',
       playerId: 'af068b66-25aa-464c-9d08-586347cf69d6', logoUrl: '/pjm.png',
     });
+  });
+
+  test.each([null, undefined, '', '   '])('restores both Faworyt players, champion and MVP when the database logo is %s', (logo) => {
+    const result = getGraphicsSeasonHonours(2026, '3rd', [
+      { id: 'faworyt', name: 'FC Faworyt', logo_url: logo, leagueCode: '3rd' },
+    ]);
+    const players = result.lineup.filter((player) => player.team === 'FC Faworyt');
+    expect(players.map((player) => player.name)).toEqual(['Michał Zimolużyński', 'Sebastian Orzoł']);
+    players.forEach((player) => expect(player).toMatchObject({ teamId: 'faworyt', logoUrl: '/fc faworyt.png' }));
+    expect(result.championLogo).toBe('/fc faworyt.png');
+    expect(result.awards[0].logoUrl).toBe('/fc faworyt.png');
   });
 
   test('does not mutate the official source when reordering or editing generated data', () => {

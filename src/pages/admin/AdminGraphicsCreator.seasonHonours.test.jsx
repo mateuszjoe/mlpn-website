@@ -33,11 +33,13 @@ let host;
 let root;
 let originalImage;
 let downloadedNames;
+let fixtureMatches;
 
 beforeEach(() => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   jest.clearAllMocks();
   localStorage.clear();
+  fixtureMatches = matches;
   originalImage = global.Image;
   global.Image = class {
     set src(value) { this.url = value; Promise.resolve().then(() => this.onload?.()); }
@@ -57,7 +59,7 @@ beforeEach(() => {
     query.then = (resolve, reject) => {
       const data = table === "seasons"
         ? [{ id: "season-2026", year: 2026, is_current: true }, { id: "season-2025", year: 2025 }]
-        : table === "v_matches" && filters.season_year === 2026 ? matches : [];
+        : table === "v_matches" && filters.season_year === 2026 ? fixtureMatches : [];
       return Promise.resolve({ data, error: null }).then(resolve, reject);
     };
     return query;
@@ -152,4 +154,25 @@ test("story selection updates the real PNG canvas size and download name", async
   expect(drawGraphic).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ format: "story" }), expect.anything(), expect.anything(), 1080, 1920);
   await act(async () => Simulate.click(button("Pobierz PNG")));
   expect(downloadedNames).toEqual(["mlpn-season-awards-story-3rd-2026.png"]);
+});
+
+test.each(['post', 'story'])("loads and exports Faworyt crests with a null database logo in %s", async (format) => {
+  fixtureMatches = matches.map((match) => match.home_team_name === 'FC Faworyt'
+    ? { ...match, home_team_logo: null } : match);
+  await render({ leagueCode: '3rd', format });
+  const form = renderedForm();
+  const images = drawGraphic.mock.calls[drawGraphic.mock.calls.length - 1][3];
+  for (const name of ['Sebastian Orzoł', 'Michał Zimolużyński']) {
+    const player = form.lineup.find((entry) => entry.name === name);
+    expect(player.logoUrl).toBe('/fc faworyt.png');
+    expect(images.teamLogos.get(player.logoUrl)?.url).toBe('/fc faworyt.png');
+  }
+  expect(images.teamLogos.get(form.seasonHonours.championLogo)?.url).toBe('/fc faworyt.png');
+  expect(button('Pobierz PNG').disabled).toBe(false);
+  await act(async () => Simulate.click(button('Pobierz PNG')));
+  expect(downloadedNames).toEqual([`mlpn-season-best-eight-${format}-3rd-2026.png`]);
+
+  await category('Wyróżnienia sezonu');
+  const awardImages = drawGraphic.mock.calls[drawGraphic.mock.calls.length - 1][3];
+  expect(awardImages.teamLogos.get(renderedForm().seasonHonours.awards[0].logoUrl)?.url).toBe('/fc faworyt.png');
 });

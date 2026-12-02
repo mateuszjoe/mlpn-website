@@ -1,4 +1,5 @@
 import { season2026Honours } from '../../../data/season2026Honours';
+import { resolveTeamLogo } from '../../../lib/teamLogos';
 
 const POSITION_LABELS = {
   Bramkarz: 'BR',
@@ -31,7 +32,7 @@ export function getGraphicsSeasonHonours(seasonYear, leagueCode, teams = []) {
   const findTeam = (player) => teamIndex.get(normalizeName(player.teamRouteName || player.team));
   const decoratePlayer = (player) => {
     const team = findTeam(player);
-    return { ...player, teamId: team?.id || '', logoUrl: team?.logo_url || '' };
+    return { ...player, teamId: team?.id || '', logoUrl: resolveTeamLogo(player.teamRouteName || player.team, team?.logo_url) };
   };
 
   // Gala rows run right to left; canvas formation slots run left to right.
@@ -49,7 +50,7 @@ export function getGraphicsSeasonHonours(seasonYear, leagueCode, teams = []) {
   return {
     year: source.year,
     champion: source.champion,
-    championLogo: teamIndex.get(normalizeName(source.champion))?.logo_url || '',
+    championLogo: resolveTeamLogo(source.champion, teamIndex.get(normalizeName(source.champion))?.logo_url),
     formation: source.formation.replace(/^1-/, ''),
     awards: source.awards.map(decoratePlayer),
     lineup,
