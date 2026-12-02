@@ -16,6 +16,7 @@ import {
   Vote,
 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
+import { resolveTeamLogo } from "../../lib/teamLogos";
 import AdminAlert from "./components/AdminAlert";
 import AdminFormField from "./components/AdminFormField";
 import { getGraphicsSeasonHonours } from "./utils/graphicsSeasonHonours";
@@ -704,7 +705,7 @@ export default function AdminGraphicsCreator({ darkMode }) {
         [match.away_team_id, match.away_team_name, match.away_team_logo],
       ].forEach(([id, name, logo]) => {
         if (!id || isPlaceholderTeam(name) || map.has(id)) return;
-        map.set(id, { id, name: name || "", logo_url: logo || "", leagueCode: match.league_code });
+        map.set(id, { id, name: name || "", logo_url: resolveTeamLogo(name, logo), leagueCode: match.league_code });
       });
     });
     return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "pl"));
@@ -917,7 +918,7 @@ export default function AdminGraphicsCreator({ darkMode }) {
           teamId: row.team_id,
           name,
           teamName: row.teams?.name || "",
-          teamLogo: row.teams?.logo_url || "",
+          teamLogo: resolveTeamLogo(row.teams?.name, row.teams?.logo_url),
         });
       });
       setSeasonPlayers(rows);
