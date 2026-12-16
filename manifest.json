@@ -1,20 +1,23 @@
 {
   "short_name": "MLPN",
-  "name": "MLPN Sulejowek",
+  "name": "MLPN Sulejówek",
+  "id": "./",
+  "lang": "pl",
+  "scope": "./",
   "icons": [
     {
-      "src": "logo1.png",
+      "src": "icons/mlpn-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "logo1big.webp",
+      "src": "icons/mlpn-512.png",
       "sizes": "512x512",
-      "type": "image/webp"
+      "type": "image/png"
     }
   ],
-  "start_url": ".",
+  "start_url": "./",
   "display": "standalone",
-  "theme_color": "#163c78",
+  "theme_color": "#102441",
   "background_color": "#f4f7fb"
 }
