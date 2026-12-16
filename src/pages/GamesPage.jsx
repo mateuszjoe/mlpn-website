@@ -7,6 +7,8 @@ import { buildTyperMatchPool, buildOrganizerTyperRounds, isTyperPreview } from '
 import useTyperSchedule from '../hooks/useTyperSchedule';
 import FantasyGame from '../components/games/FantasyGame';
 import QuizGame from '../components/games/QuizGame';
+import WeeklyQuiz from '../components/games/WeeklyQuiz';
+import { useMember } from '../contexts/MemberContext';
 import { buildPracticeRounds } from '../lib/gamesData';
 import { selectFantasySeasonRounds, buildFantasySeasonData } from '../lib/fantasySeasonData';
 import { fetchFantasyCatalog } from '../services/fantasyCatalog';
@@ -62,6 +64,9 @@ const EMPTY = [];
 
 export default function GamesPage({ darkMode = false, route = 'home', season = 2026, matches = EMPTY, fixtures = EMPTY, dataReady = true, onNavigate, onOpenAccount }) {
   const selected = normalizeGameRoute(route);
+  const member = useMember();
+  const weeklyQuiz = process.env.REACT_APP_WEEKLY_QUIZ === 'true' && !IS_SIMULATION &&
+    process.env.REACT_APP_REVIEW_PREVIEW !== 'true' && member.configured;
   const pilotUrl = process.env.REACT_APP_PILOT_TYPER_URL;
   const practiceTyper = selected === 'typer' && !pilotUrl;
   const game = GAMES.find(item => item.id === selected);
@@ -120,10 +125,12 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
           <Star className="mlpn-games-header-star" size={24} fill="currentColor" />
         </div>
       </header>
-      <p className="mlpn-games-practice-note">{pilotUrl && selected === 'typer'
+      {!(weeklyQuiz && selected === 'quiz') && <p className="mlpn-games-practice-note">{pilotUrl && selected === 'typer'
         ? 'Kolejka testowa · Twój typ zobaczysz również w aplikacji MLPN po zalogowaniu na to samo konto.'
+        : weeklyQuiz && !game ? (pilotUrl ? 'Quiz i Typer zapisują wyniki na koncie. Fantasy działa w tej przeglądarce.'
+          : 'Quiz ma wspólny ranking. Typer i Fantasy działają w trybie treningowym.')
         : pilotUrl && !game ? 'Typer zapisuje typy na koncie. Fantasy i Quiz zapisują postęp w tej przeglądarce.'
-        : 'Tryb treningowy · postęp zapisuje się w tej przeglądarce.'}</p>
+        : 'Tryb treningowy · postęp zapisuje się w tej przeglądarce.'}</p>}
       {game && <nav className="mlpn-games-switcher" aria-label="Wybierz grę">
         {GAMES.map(item => <a key={item.id} href={gamePath(item.id, season)} aria-current={selected === item.id ? 'page' : undefined}
           onClick={event => navigate(event, item.id)}>{item.name}</a>)}
@@ -140,7 +147,8 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
                 <Icon className="mlpn-games-icon" size={24} strokeWidth={1.8} aria-hidden="true" />
                 <h2>{name}</h2>
               </div>
-              <p>{pilotUrl && id === 'typer' ? 'Wybierz zwycięzcę lub remis w kolejce testowej.' : description}</p>
+              <p>{weeklyQuiz && id === 'quiz' ? '5 pytań w 60 sekund. Nowy zestaw w każdą środę o 20:00.'
+                : pilotUrl && id === 'typer' ? 'Wybierz zwycięzcę lub remis w kolejce testowej.' : description}</p>
               {gameLink(id, <>Zagraj <span className="sr-only">— {name}</span><ArrowRight size={17} /></>, 'mlpn-games-play')}
             </div>
           </article>
@@ -155,7 +163,10 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
       {practiceTyper && typerReady && IS_SIMULATION && <p className="mlpn-games-practice-note">Testowy zestaw: 5 najbliższych spotkań · 1 hit.</p>}
       {practiceTyper && typerReady && (organizerOpen && isTyperPreview() ? <TyperOrganizer key={season} season={season} pool={typerPool} schedule={effectiveSchedule}
         onSave={saveRound} onClose={() => setOrganizerOpen(false)} storageError={scheduleStorageError} /> : <TyperGame rounds={typerRounds} />)}
-      {selected === 'quiz' && (!isSimulatedSeason || dataReady) && <QuizGame key={isSimulatedSeason ? `${season}:${quizRound}` : season} season={season}
+      {selected === 'quiz' && weeklyQuiz && (member.loading
+        ? <p className="mlpn-games-loading" role="status">Ładowanie quizu…</p>
+        : <WeeklyQuiz key={member.user?.id || 'guest'} user={member.user} onLogin={onOpenAccount} />)}
+      {selected === 'quiz' && !weeklyQuiz && (!isSimulatedSeason || dataReady) && <QuizGame key={isSimulatedSeason ? `${season}:${quizRound}` : season} season={season}
         {...(isSimulatedSeason ? { roundNumbers: quizRoundNumbers, currentRound: quizRound } : {})} />}
       {selected === 'quiz' && isSimulatedSeason && !dataReady && <p className="mlpn-games-loading" role="status">Ładowanie kolejki quizu…</p>}
       {selected === 'fantasy' && (fantasy.key !== sourceKey || fantasy.status === 'idle' || fantasy.status === 'loading') &&

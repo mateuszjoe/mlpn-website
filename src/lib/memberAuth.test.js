@@ -59,6 +59,27 @@ test('member fetch isolates Auth calls and never follows redirects or browser co
   expect(network).not.toHaveBeenCalled();
 });
 
+test('only allow the four quiz POSTs in weekly mode, never in the preview', async () => {
+  const saved = process.env;
+  const network = jest.fn(async () => ({ ok: true }));
+  const guarded = createMemberFetch(memberOrigin, network);
+  const base = memberOrigin + '/rest/v1/rpc/mlpn_quiz_';
+  const post = { method: 'POST' };
+  try {
+    process.env = { ...saved, REACT_APP_REVIEW_PREVIEW: 'false', REACT_APP_WEEKLY_QUIZ: 'true' };
+    for (const name of ['state', 'start', 'answer', 'ranking']) await guarded(base + name, post);
+    await expect(guarded(base + 'state')).rejects.toThrow();
+    await expect(guarded(base + 'answer_key', post)).rejects.toThrow();
+    await expect(guarded(base + 'start', { method: 'DELETE' })).rejects.toThrow();
+    process.env.REACT_APP_REVIEW_PREVIEW = 'true';
+    await expect(guarded(base + 'start', post)).rejects.toThrow();
+    process.env.REACT_APP_REVIEW_PREVIEW = 'false';
+    process.env.REACT_APP_WEEKLY_QUIZ = 'false';
+    await expect(guarded(base + 'ranking', post)).rejects.toThrow();
+    expect(network).toHaveBeenCalledTimes(4);
+  } finally { process.env = saved; }
+});
+
 test('member storage is confined to new preview avatars and cannot read or mutate other buckets', async () => {
   const network = jest.fn(async () => ({ ok: true }));
   const guarded = createMemberFetch(memberOrigin, network);

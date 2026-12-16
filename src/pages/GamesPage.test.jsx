@@ -6,6 +6,11 @@ import { fetchGamesMatchReports } from '../services/gamesRepository';
 import { fetchFantasyCatalog } from '../services/fantasyCatalog';
 import { TYPER_SCHEDULE_STORAGE_KEY } from '../components/games/typerSchedule';
 import { mockLocalTyperApi } from '../testUtils/mockLocalTyperApi';
+import { useMember } from '../contexts/MemberContext';
+import { getQuizState, getQuizRanking } from '../services/weeklyQuiz';
+
+jest.mock('../contexts/MemberContext', () => ({ useMember: jest.fn(() => ({ configured: false })) }));
+jest.mock('../services/weeklyQuiz', () => ({ getQuizState: jest.fn(), getQuizRanking: jest.fn() }));
 
 jest.mock('../components/games/TyperGame', () => ({ __esModule: true, default: ({ rounds }) => <div data-testid="typer">{rounds.length} kolejek</div> }));
 jest.mock('../components/games/FantasyGame', () => ({ __esModule: true, default: () => <div data-testid="fantasy">Fantasy gotowe</div> }));
@@ -36,6 +41,30 @@ test('lobby has actual links to three playable games and preserves modified clic
   expect(onNavigate).toHaveBeenCalledWith('typer');
   expect(fetchGamesMatchReports).not.toHaveBeenCalled();
   expect(fetchFantasyCatalog).not.toHaveBeenCalled();
+});
+
+test('weekly mode uses account login regardless of league data and keeps the preview in training', async () => {
+  const saved = process.env;
+  const onOpenAccount = jest.fn();
+  try {
+    process.env = { ...saved, REACT_APP_REVIEW_PREVIEW: 'false', REACT_APP_WEEKLY_QUIZ: 'true' };
+    useMember.mockReturnValue({ user: null, configured: true });
+    getQuizState.mockResolvedValue({ now: '2026-12-17T11:00:00Z', startsAt: '2026-12-16T19:00:00Z', endsAt: '2027-05-05T18:00:00Z',
+      round: 1, roundEndsAt: '2026-12-23T19:00:00Z', ready: true, attempt: null });
+    getQuizRanking.mockResolvedValue({ rows: [], total: 0, me: null });
+    await act(async () => root.render(<GamesPage route="quiz" dataReady={false} onOpenAccount={onOpenAccount} />));
+    expect(host.textContent).toContain('Tydzień 1 z 20');
+    expect(host.textContent).not.toContain('Tryb treningowy');
+    await act(async () => Simulate.click(host.querySelector('.mlpn-quiz-primary')));
+    expect(onOpenAccount).toHaveBeenCalledTimes(1);
+    process.env.REACT_APP_REVIEW_PREVIEW = 'true';
+    await act(async () => root.render(<GamesPage route="quiz" />));
+    expect(host.querySelector('[data-testid="quiz"]')).not.toBeNull();
+    expect(getQuizState).toHaveBeenCalledTimes(1);
+  } finally {
+    useMember.mockReturnValue({ configured: false });
+    process.env = saved;
+  }
 });
 
 test('quiz route works without loading fantasy reports', async () => {

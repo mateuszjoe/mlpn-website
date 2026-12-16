@@ -28,9 +28,11 @@ export function createMemberFetch(origin, fetcher = (...args) => fetch(...args))
     const avatarRequest = (url.pathname.startsWith(`${avatarBase}/`) && method === 'POST' && avatarPath.test(url.pathname.slice(avatarBase.length + 1)))
       || (url.pathname === avatarBase && method === 'DELETE')
       || (url.pathname.startsWith(publicAvatarBase) && ['GET', 'HEAD'].includes(method) && avatarPath.test(url.pathname.slice(publicAvatarBase.length)));
-    const pollRequest = process.env.REACT_APP_REVIEW_PREVIEW !== 'true' &&
-      method === 'POST' && ['/rest/v1/rpc/mlpn_my_votes', '/rest/v1/rpc/mlpn_vote'].includes(url.pathname);
-    if (url.origin !== origin || url.username || url.password || (!url.pathname.startsWith('/auth/v1/') && !avatarRequest && !pollRequest)) {
+    const memberRpc = process.env.REACT_APP_REVIEW_PREVIEW !== 'true' && method === 'POST' &&
+      (['/rest/v1/rpc/mlpn_my_votes', '/rest/v1/rpc/mlpn_vote'].includes(url.pathname) ||
+        (process.env.REACT_APP_WEEKLY_QUIZ === 'true' &&
+          /^\/rest\/v1\/rpc\/mlpn_quiz_(state|start|answer|ranking)$/.test(url.pathname)));
+    if (url.origin !== origin || url.username || url.password || (!url.pathname.startsWith('/auth/v1/') && !avatarRequest && !memberRpc)) {
       throw new Error('Niedozwolony adres logowania.');
     }
     const controller = new AbortController();
