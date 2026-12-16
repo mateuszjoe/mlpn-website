@@ -1,3 +1,4 @@
+import { enrichStandings } from '../lib/teamResults';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { MATCH_DATA_UPDATED_EVENT, MATCH_DATA_UPDATED_STORAGE_KEY } from '../lib/matchDataEvents';
 import {
@@ -5,6 +6,7 @@ import {
   fetchSeasonConfig,
   fetchStandings,
   fetchAllMatches,
+  fetchLiveMatches,
   fetchTeamsForSeason,
   fetchTopScorers,
   fetchTopAssists,
@@ -15,7 +17,6 @@ import {
   fetchSponsors,
   fetchActiveTyperConfig,
   fetchFreeAgents,
-  fetchTournaments,
   fetchSeasonSummary,
   fetchSeasonMatchGalleries,
 } from '../services/supabaseQueries';
@@ -30,6 +31,7 @@ export function useMLPNData() {
   // Sezony
   const [availableSeasons, setAvailableSeasons] = useState([]);
   const [currentSeason, setCurrentSeason] = useState(null);
+  const [loadedSeason, setLoadedSeason] = useState(null);
   const [seasonStatus, setSeasonStatus] = useState(null); // 'completed' | 'active' | 'planned' (legacy: 'in_progress')
 
   // Konfiguracja sezonu
@@ -57,7 +59,6 @@ export function useMLPNData() {
   const [news, setNews] = useState([]);
   const [polls, setPolls] = useState([]);
   const [freeAgents, setFreeAgents] = useState([]);
-  const [tournaments, setTournaments] = useState([]);
   const [sponsors, setSponsors] = useState([]);
   const [typerConfig, setTyperConfig] = useState(null);
 
@@ -68,6 +69,8 @@ export function useMLPNData() {
   const requestGeneration = useRef(0);
   const readySeasonRef = useRef(null);
   const completedMatchesRef = useRef('');
+  const lastMatchData = useRef(null);
+  const retryFullSync = useRef(false);
   const matchRefreshRef = useRef(null);
   const [defaultSeason, setDefaultSeason] = useState(null); // sezon z is_current=true
   const [seasonsRefreshTrigger, setSeasonsRefreshTrigger] = useState(0);
@@ -77,6 +80,17 @@ export function useMLPNData() {
   // Fikcyjni gracze (puste - brak w bazie na razie)
   const [players, setPlayers] = useState([]);
   const [playersByTeam, setPlayersByTeam] = useState({});
+
+  useEffect(() => {
+    const reloadSeasons = () => {
+      cache.current = {};
+      readySeasonRef.current = null;
+      requestGeneration.current += 1;
+      setSeasonsRefreshTrigger(value => value + 1);
+    };
+    window.addEventListener('mlpn:seasons-changed', reloadSeasons);
+    return () => window.removeEventListener('mlpn:seasons-changed', reloadSeasons);
+  }, []);
 
   // 1. Załaduj listę sezonów przy starcie
   useEffect(() => {
@@ -96,6 +110,7 @@ export function useMLPNData() {
         // Znajdź aktualny sezon (is_current=true) lub najnowszy
         const current = seasons.find(s => s.is_current) || seasons[seasons.length - 1];
         if (current) {
+          if (current.year === selectedSeasonRef.current) setRefreshTrigger(value => value + 1);
           selectedSeasonRef.current = current.year;
           setCurrentSeason(current.year);
           setSeasonStatus(current.status);
@@ -228,8 +243,7 @@ export function useMLPNData() {
         if (!isCurrent()) return;
 
         // Oblicz formę na froncie (wg daty, nie kolejki) i nextOpponent
-        computeFormFromMatches(standingsData, matchData.matches);
-        enrichStandingsWithNextOpponent(standingsData, matchData.fixtures, matchData.matches);
+        enrichStandings(standingsData, matchData.fixtures, matchData.matches);
 
         const seasonData = {
           config,
@@ -261,6 +275,9 @@ export function useMLPNData() {
 
     function applySeasonData(data) {
       readySeasonRef.current = currentSeason;
+      setLoadedSeason(currentSeason);
+      lastMatchData.current = { fixtures: data.fixtures, matches: data.matches };
+      retryFullSync.current = false;
       completedMatchesRef.current = completedMatchesSignature(data.matches);
       setCurrentRound(data.config.currentRound);
       setPlayedRounds(data.config.playedRounds);
@@ -295,12 +312,11 @@ export function useMLPNData() {
 
     async function loadContent() {
       try {
-        const [newsData, pollsData, sponsorData, freeData, tourData] = await Promise.all([
+        const [newsData, pollsData, sponsorData, freeData] = await Promise.all([
           fetchNews(),
           fetchPolls(),
           fetchSponsors(),
           fetchFreeAgents(),
-          fetchTournaments(),
         ]);
 
         if (cancelled) return;
@@ -309,7 +325,6 @@ export function useMLPNData() {
         setPolls(pollsData);
         setSponsors(sponsorData);
         setFreeAgents(freeData);
-        setTournaments(tourData);
       } catch (err) {
         console.warn('Błąd ładowania treści:', err);
       }
@@ -353,21 +368,33 @@ export function useMLPNData() {
     setContentRefreshTrigger(t => t + 1);
   }, []);
 
-  const refreshMatchData = useCallback(async () => {
+  const refreshMatchData = useCallback(async (fullSync) => {
     if (!currentSeason || selectedSeasonRef.current !== currentSeason
       || readySeasonRef.current !== currentSeason) return;
 
     const generation = requestGeneration.current;
-    if (matchRefreshRef.current?.generation === generation) return;
-    const request = { generation };
+    const pending = matchRefreshRef.current;
+    const full = fullSync || retryFullSync.current;
+    // A full refresh on tab return must take precedence over a stale live poll.
+    if (pending?.generation === generation && (pending.full || !full)) return;
+    const request = { generation, full };
     matchRefreshRef.current = request;
-    const isCurrent = () => requestGeneration.current === generation
+    const isCurrent = () => matchRefreshRef.current === request && requestGeneration.current === generation
       && selectedSeasonRef.current === currentSeason && readySeasonRef.current === currentSeason;
 
     try {
-      const matchData = await fetchAllMatches(currentSeason);
+      let matchData;
+      if (!request.full) {
+        const live = await fetchLiveMatches(currentSeason);
+        if (!isCurrent()) return;
+        matchData = mergeLiveMatches(lastMatchData.current, live);
+      }
+      if (!matchData) {
+        request.full = true;
+        matchData = await fetchAllMatches(currentSeason);
+      }
       if (!isCurrent()) return;
-      const signature = completedMatchesSignature(matchData.matches);
+      const signature = request.full ? completedMatchesSignature(matchData.matches) : completedMatchesRef.current;
 
       // Reaguj także na zakończenie jednego z kilku meczów, pominięty live i korektę wyniku.
       if (signature !== completedMatchesRef.current) {
@@ -381,8 +408,7 @@ export function useMLPNData() {
         ]);
         if (!isCurrent()) return;
 
-        computeFormFromMatches(standingsData, matchData.matches);
-        enrichStandingsWithNextOpponent(standingsData, matchData.fixtures, matchData.matches);
+        enrichStandings(standingsData, matchData.fixtures, matchData.matches);
 
         setCurrentRound(config.currentRound);
         setPlayedRounds(config.playedRounds);
@@ -405,19 +431,21 @@ export function useMLPNData() {
             tableByLeague,
             teamStats: Object.fromEntries(Object.values(tableByLeague).flat().map(row => [row.team, row])),
           };
-          computeFormFromMatches(next, matchData.matches);
-          enrichStandingsWithNextOpponent(next, matchData.fixtures, matchData.matches);
+          enrichStandings(next, matchData.fixtures, matchData.matches);
           return next;
         });
       }
 
       // Publikuj spójny zestaw dopiero po udanym pobraniu wszystkich zależnych danych.
+      lastMatchData.current = matchData;
+      retryFullSync.current = false;
       setFixtures(matchData.fixtures);
       setMatches(matchData.matches);
       completedMatchesRef.current = signature;
       setRefreshError(null);
     } catch (err) {
       if (isCurrent()) {
+        retryFullSync.current = request.full;
         console.warn('Błąd odświeżania danych meczowych:', err);
         setRefreshError('Nie udało się odświeżyć wyników i statystyk. Wyświetlane dane mogą być nieaktualne.');
       }
@@ -442,27 +470,25 @@ export function useMLPNData() {
     };
   }, [refreshData]);
 
+  const hasLiveFixtures = fixtures.some(fixture => fixture?.status === 'live');
   useEffect(() => {
     const liveCapableSeason = seasonStatus === 'active' || seasonStatus === 'in_progress';
     if (!currentSeason || !liveCapableSeason) return undefined;
 
-    const hasLiveFixtures = fixtures.some(fixture => fixture?.status === 'live');
-    const intervalMs = hasLiveFixtures ? LIVE_MATCH_REFRESH_INTERVAL_MS : IDLE_MATCH_REFRESH_INTERVAL_MS;
-
-    function refreshWhenVisible() {
-      if (document.visibilityState === 'visible') {
-        refreshMatchData();
-      }
-    }
-
-    const intervalId = window.setInterval(refreshWhenVisible, intervalMs);
-    document.addEventListener('visibilitychange', refreshWhenVisible);
+    // Keep this timer independent of score changes so corrections to older games
+    // still arrive during a long live match.
+    const syncAll = () => { if (document.visibilityState === 'visible') refreshMatchData(true); };
+    const syncLive = () => { if (document.visibilityState === 'visible') refreshMatchData(false); };
+    const allTimer = window.setInterval(syncAll, IDLE_MATCH_REFRESH_INTERVAL_MS);
+    const liveTimer = hasLiveFixtures && window.setInterval(syncLive, LIVE_MATCH_REFRESH_INTERVAL_MS);
+    document.addEventListener('visibilitychange', syncAll);
 
     return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.clearInterval(allTimer);
+      if (hasLiveFixtures) window.clearInterval(liveTimer);
+      document.removeEventListener('visibilitychange', syncAll);
     };
-  }, [currentSeason, fixtures, refreshMatchData, seasonStatus]);
+  }, [currentSeason, hasLiveFixtures, refreshMatchData, seasonStatus]);
 
   return {
     loading,
@@ -470,6 +496,7 @@ export function useMLPNData() {
     refreshError,
     availableSeasons,
     currentSeason,
+    loadedSeason,
     setCurrentSeason: handleSeasonChange,
     seasonStatus,
     currentRound,
@@ -486,7 +513,6 @@ export function useMLPNData() {
     news,
     polls,
     freeAgents,
-    tournaments,
     sponsors,
     typerConfig,
     seasonSummary,
@@ -496,67 +522,21 @@ export function useMLPNData() {
   };
 }
 
+// A missing live row may have finished, been interrupted or been removed.
+// Only a complete snapshot resolves that transition and discovers new fixtures.
+function mergeLiveMatches(current, live) {
+  const previous = current.fixtures.filter(match => match.status === 'live');
+  const byId = new Map(live.map(match => [match.id, match]));
+  if (previous.length !== byId.size || previous.some(match => !byId.has(match.id))) return null;
+  return {
+    fixtures: current.fixtures.map(match => match.status === 'live' ? byId.get(match.id) : match),
+    matches: current.matches,
+  };
+}
+
 function completedMatchesSignature(matches) {
   return JSON.stringify(matches.map(match => [
     match.id, match.status, match.league, match.home, match.away,
-    match.homeGoals, match.awayGoals, match.date, match.round,
+    match.homeGoals, match.awayGoals, match.date, match.time, match.round, match.resultConfirmed,
   ]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
-}
-
-// Oblicz formę (last 5) z meczów posortowanych wg DATY (nie kolejki)
-function computeFormFromMatches(standingsData, matches) {
-  for (const [code, table] of Object.entries(standingsData.tableByLeague)) {
-    for (const row of table) {
-      // Znajdź wszystkie mecze tej drużyny w tej lidze, posortowane wg daty malejąco
-      const teamMatches = matches
-        .filter(m => m.league === code && (m.home === row.team || m.away === row.team))
-        .sort((a, b) => {
-          // Sortuj wg daty malejąco (najnowsze pierwsze)
-          const dateCompare = (b.date || '').localeCompare(a.date || '');
-          if (dateCompare !== 0) return dateCompare;
-          // Przy tej samej dacie — wg kolejki
-          return b.round - a.round;
-        })
-        .slice(0, 5);
-
-      // Zbuduj form5 (odwróć aby najstarszy był po lewej)
-      const form5 = teamMatches.reverse().map(m => {
-        const isHome = m.home === row.team;
-        const gf = isHome ? m.homeGoals : m.awayGoals;
-        const ga = isHome ? m.awayGoals : m.homeGoals;
-        const opponent = isHome ? m.away : m.home;
-        const result = gf > ga ? 'W' : gf === ga ? 'R' : 'P';
-        return {
-          result,
-          opponent,
-          score: `${gf}:${ga}`,
-        };
-      });
-
-      row.form5 = form5;
-      row.lastResults = form5;
-    }
-  }
-}
-
-// Oblicz następnego przeciwnika dla każdej drużyny
-function enrichStandingsWithNextOpponent(standingsData, fixtures, matches) {
-  const playedIds = new Set(matches.map(m => m.id));
-
-  for (const [code, table] of Object.entries(standingsData.tableByLeague)) {
-    for (const row of table) {
-      const nextFixture = fixtures
-        .filter(f => f.league === code && !playedIds.has(f.id))
-        .filter(f => f.home === row.team || f.away === row.team)
-        .sort((a, b) => {
-          const dateCompare = (a.date || '').localeCompare(b.date || '');
-          if (dateCompare !== 0) return dateCompare;
-          return a.round - b.round;
-        })[0];
-
-      row.nextOpponent = nextFixture
-        ? (nextFixture.home === row.team ? nextFixture.away : nextFixture.home)
-        : null;
-    }
-  }
 }

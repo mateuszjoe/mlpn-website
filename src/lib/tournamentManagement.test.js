@@ -1,8 +1,10 @@
 import archives from '../data/tournamentArchives.json';
 import { tournamentCatalog } from '../data/tournamentDemo';
-import { getGroupStandings, getMatchWinner, resolveTournamentMatches, updateTournamentMatch } from './tournamentEngine';
+import { getGroupStandings, getGroupTies, getMatchWinner, resolveTournamentMatches, updateTournamentMatch } from './tournamentEngine';
+import { saveTournamentDraft, loadTournamentDraft } from './tournamentStorage';
+import { byKickoff, tournamentPreviewMatches } from './tournamentSchedule';
 import { createManagedTournament, validateManagedTournament, updateTournamentSettings, upsertTournamentTeam, removeTournamentTeam,
-  upsertTournamentPlayer, removeTournamentPlayer, setTournamentGroups, generateTournamentSchedule, generateTournamentBracket } from './tournamentManagement';
+  upsertTournamentPlayer, removeTournamentPlayer, setTournamentGroups, generateTournamentSchedule, generateTournamentBracket, decideGroupTie } from './tournamentManagement';
 
 const startTime = '2026-12-20T09:00:00+01:00';
 const create = () => createManagedTournament({ name: 'Halinów Cup', date: '2026-12-20', location: 'Halinów' });
@@ -18,6 +20,38 @@ const finishGroups = tournament => tournament.matches.filter(match => match.stag
     awayScore: Number(match.homeTeamId.slice(1)) < Number(match.awayTeamId.slice(1)) ? 0 : 1 }), tournament);
 
 describe('managed tournament validation and settings', () => {
+  test('registration channels and capacity persist without modifying teams, results or legacy defaults', () => {
+    const initial = create();
+    expect(initial.registration).toBeUndefined();
+    const next = updateTournamentSettings(initial, { registration: {
+      phone: ' +48 517 611 687 ', email: ' KONTAKT@MLPN.PL ',
+      facebookUrl: 'https://www.facebook.com/profile.php?id=12345', open: false, maxTeams: '24',
+    } });
+    expect(next.registration).toEqual({ phone: '+48 517 611 687', email: 'kontakt@mlpn.pl',
+      facebookUrl: 'https://www.facebook.com/profile.php?id=12345', open: false, maxTeams: 24 });
+    expect(next.teams).toEqual(initial.teams);
+    expect(next.matches).toEqual(initial.matches);
+    expect(initial.registration).toBeUndefined();
+    expect(validateManagedTournament(next)).toEqual(next);
+  });
+
+  test('registration may omit contact channels and capacity while keeping the form available', () => {
+    const next = updateTournamentSettings(create(), { registration: { phone: '', email: '', facebookUrl: '', open: true, maxTeams: '' } });
+    expect(next.registration).toEqual({ phone: '', email: '', facebookUrl: '', open: true, maxTeams: null });
+    expect(updateTournamentSettings(create(), { registration: { facebookUrl: 'https://m.me/mlpn' } }).registration.facebookUrl).toBe('https://m.me/mlpn');
+  });
+
+  test.each([
+    null, [], { phone: 'phone' }, { phone: '+1' }, { phone: '1'.repeat(16) }, { phone: 517611687 },
+    { email: 'broken@' }, { email: 'contact@example.com\nheader' },
+    { facebookUrl: 'javascript:alert(1)' }, { facebookUrl: 'https://facebook.com.evil.test/mlpn' },
+    { facebookUrl: 'https://user:password@facebook.com/mlpn' }, { facebookUrl: 'http://facebook.com/mlpn' },
+    { open: 'false' }, { maxTeams: 1 }, { maxTeams: 129 }, { maxTeams: 4.5 },
+    { privateApplicants: [{ email: 'private@example.com' }] },
+  ])('rejects invalid public registration settings: %j', registration => {
+    expect(() => updateTournamentSettings(create(), { registration })).toThrow();
+  });
+
   test('creates a stable empty tournament with normalized rules and no invented fixtures', () => {
     const tournament = create();
     expect(tournament).toMatchObject({ id: 'tournament-halinow-cup', slug: 'halinow-cup', status: 'upcoming', isManaged: true, isDemo: false,
@@ -249,10 +283,118 @@ describe('round-robin scheduling', () => {
 });
 
 describe('knockout scheduling and progression', () => {
+  const cup = () => generateTournamentBracket(generateTournamentSchedule(populated(4, 2), {
+    startTime, durationMinutes: 10, breakMinutes: 2,
+  }), { qualifiers: 4, includeThirdPlace: true, breakMinutes: 2 });
+  const tied = () => {
+    const tournament = cup();
+    const one = updateTournamentMatch(tournament, tournament.matches[0].id, { status: 'finished', homeScore: 0, awayScore: 0 });
+    return updateTournamentMatch(one, one.matches[1].id, { status: 'finished', homeScore: 1, awayScore: 0 });
+  };
+  const semifinals = t => t.matches.filter(m => m.stage === 'semifinal');
+  const reason = 'Losowanie zgodnie z regulaminem';
+
+  test('only an exact tie in a completed group can be decided, with a reason', () => {
+    const unresolved = tied();
+    expect(semifinals(unresolved).every(m => !m.homeTeamId || !m.awayTeamId)).toBe(true);
+    expect(getGroupTies(cup(), 'g1')).toEqual([]);
+    expect(() => decideGroupTie(cup(), 'g1', ['t1', 't3'], reason)).toThrow();
+    expect(() => decideGroupTie(unresolved, 'g2', ['t2', 't4'], reason)).toThrow();
+    expect(() => decideGroupTie(unresolved, 'g1', ['t3', 't1'], '  ')).toThrow(/uzasadnienie/);
+    for (const invalid of [['t1'], ['t3', 't3'], ['t1', 't4']]) {
+      expect(() => decideGroupTie(unresolved, 'g1', invalid, reason)).toThrow();
+    }
+    const next = decideGroupTie(unresolved, 'g1', ['t3', 't1'], reason);
+    expect(next.groups[0].tieDecisions).toEqual([{ teamIds: ['t3', 't1'], reason }]);
+    expect(getGroupStandings(next, 'g1').map(r => [r.teamId, r.position, r.tied]))
+      .toEqual([['t3', 1, false], ['t1', 2, false]]);
+    expect(semifinals(next).map(m => [m.homeTeamId, m.awayTeamId])).toEqual([['t3', 't4'], ['t2', 't1']]);
+    expect(getGroupStandings(unresolved, 'g1').every(row => row.tied)).toBe(true);
+    expect(validateManagedTournament(JSON.parse(JSON.stringify(next)))).toEqual(next);
+    next.groups[0].tieDecisions[0].teamIds = ['t3', 't4'];
+    expect(() => validateManagedTournament(next)).toThrow(/Rozstrzygnięcie/);
+  });
+
+  test('separate tied blocks in one group cannot be mixed or overwrite one another', () => {
+    const base = scheduled(4);
+    const current = base.matches.reduce((acc, match) => {
+      const higher = id => Number(id.slice(1)) <= 2 ? 1 : 0;
+      return updateTournamentMatch(acc, match.id, { status: 'finished', homeScore: higher(match.homeTeamId), awayScore: higher(match.awayTeamId) });
+    }, base);
+    expect(getGroupTies(current, 'g1').map(tie => tie.position)).toEqual([1, 3]);
+    expect(() => decideGroupTie(current, 'g1', ['t2', 't4'], reason)).toThrow();
+    const first = decideGroupTie(current, 'g1', ['t2', 't1'], reason);
+    const both = decideGroupTie(first, 'g1', ['t4', 't3'], reason);
+    expect(getGroupStandings(both, 'g1').map(row => row.teamId)).toEqual(['t2', 't1', 't4', 't3']);
+  });
+
+  test('unchanged results keep the decision, changed group scores invalidate it and dependent games', () => {
+    const decided = decideGroupTie(tied(), 'g1', ['t3', 't1'], reason);
+    const playing = updateTournamentMatch(decided, semifinals(decided)[0].id, { status: 'live', homeScore: 1, awayScore: 0 });
+    expect(() => decideGroupTie(playing, 'g1', ['t1', 't3'], reason)).toThrow(/rozpoczętego/);
+    const unchanged = updateTournamentMatch(playing, playing.matches[0].id, { homeScore: '0', awayScore: '0' });
+    expect(unchanged.groups[0].tieDecisions).toEqual(decided.groups[0].tieDecisions);
+    const corrected = updateTournamentMatch(playing, playing.matches[0].id, { homeScore: 1, awayScore: 0 });
+    expect(corrected.groups[0].tieDecisions).toBeUndefined();
+    expect(semifinals(corrected)[0]).toMatchObject({ status: 'scheduled', homeTeamId: 't1', homeScore: null });
+    const anotherDraw = updateTournamentMatch(playing, playing.matches[0].id, { homeScore: 1, awayScore: 1 });
+    expect(semifinals(anotherDraw)[0]).toMatchObject({ status: 'scheduled', homeTeamId: null, homeScore: null });
+  });
+
+  test('a local draft restores tie decisions before replaying knockout scores', () => {
+    const base = { ...cup(), isDemo: true };
+    const decision = decideGroupTie({ ...tied(), isDemo: true }, 'g1', ['t3', 't1'], reason);
+    const played = updateTournamentMatch(decision, semifinals(decision)[0].id, { status: 'finished', homeScore: 1, awayScore: 0 });
+    expect(saveTournamentDraft(played)).toBe(true);
+    const loaded = loadTournamentDraft(base);
+    expect(loaded.groups).toEqual(played.groups);
+    expect(loaded.matches).toEqual(played.matches);
+    localStorage.removeItem('mlpn:tournament-preview:v1:' + base.id);
+  });
+
+  test('moving groups forward moves every dependent knockout by the same delay with its court and breaks intact', () => {
+    const original = cup();
+    const later = generateTournamentSchedule(original, { startTime: '2026-12-20T12:00:00+01:00', durationMinutes: 10, breakMinutes: 2 });
+    const expected = original.matches.filter(m => m.stage !== 'group').map(m => ({
+      ...m, kickoff: new Date(Date.parse(m.kickoff) + 3 * 3600000).toISOString(),
+    }));
+    expect(later.matches.filter(m => m.stage !== 'group')).toEqual(expected);
+    expect(semifinals(later)[0].kickoff).toEqual('2026-12-20T11:24:00.000Z');
+    expect(semifinals(original)[0].kickoff).toEqual('2026-12-20T08:24:00.000Z');
+  });
+
+  test('rejects a downstream match before its sources, group time overruns, and simultaneous same-court matches', () => {
+    const base = cup();
+    const [first, second] = base.matches;
+    const semi = semifinals(base)[0];
+    const final = base.matches.find(m => m.stage === 'final');
+    expect(() => updateTournamentMatch(base, first.id, { kickoff: second.kickoff, court: 'boisko  1' })).toThrow(/koliduje/);
+    expect(() => updateTournamentMatch(base, first.id, { kickoff: semi.kickoff, court: 'Inne' })).toThrow(/grup/);
+    expect(() => updateTournamentMatch(base, semi.id, { kickoff: first.kickoff, court: 'Inne' })).toThrow(/grup/);
+    expect(() => updateTournamentMatch(base, final.id, { kickoff: semi.kickoff, court: 'Inne' })).toThrow(/uczestników/);
+    expect(() => updateTournamentMatch(base, first.id, { kickoff: second.kickoff, court: 'Inne' })).not.toThrow();
+    const sameTeam = scheduled(3);
+    expect(() => updateTournamentMatch(sameTeam, sameTeam.matches[0].id, { kickoff: sameTeam.matches[1].kickoff, court: 'Inne' })).toThrow(/drużyny/);
+  });
+
+  test('bronze game is previewed before final regardless of array order and LIVE takes priority', () => {
+    const base = finishGroups(cup());
+    const ready = semifinals(base).reduce((tournament, match) =>
+      updateTournamentMatch(tournament, match.id, { status: 'finished', homeScore: 1, awayScore: 0 }), base);
+    expect(tournamentPreviewMatches(ready, ready.matches).slice(0, 2).map(m => m.stage)).toEqual(['third', 'final']);
+    expect(byKickoff([...ready.matches].reverse()).slice(-2).map(m => m.stage)).toEqual(['third', 'final']);
+    const final = ready.matches.find(m => m.stage === 'final');
+    const live = updateTournamentMatch(ready, final.id, { status: 'live', homeScore: 0, awayScore: 0 });
+    expect(tournamentPreviewMatches(live, live.matches)[0].id).toBe(final.id);
+    const undated = { ...final, id: 'undated', kickoff: null };
+    expect(tournamentPreviewMatches(ready, [undated, final])).toEqual([final]);
+  });
+
   test.each([2, 4, 8, 16])('creates a coherent %s-team bracket and advances actual group winners', qualifiers => {
     const groupCount = qualifiers === 2 ? 1 : qualifiers / 2;
     let tournament = finishGroups(scheduled(qualifiers, groupCount));
     tournament = generateTournamentBracket(tournament, { qualifiers, includeThirdPlace: true });
+    expect(tournament.status).toBe('live');
     const knockout = tournament.matches.filter(match => match.stage !== 'group');
     expect(knockout).toHaveLength(qualifiers - 1 + (qualifiers >= 4 ? 1 : 0));
     const firstRound = knockout.filter(match => match.homeSource?.type === 'group');

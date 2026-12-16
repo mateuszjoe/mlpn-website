@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useAuth } from "../../contexts/AuthContext";
 import { Lock, Mail, Eye, EyeOff } from "lucide-react";
+import { IS_REVIEW_PREVIEW, PREVIEW_READ_ONLY_MESSAGE } from "../../lib/readOnlyPreview";
 
 function translateAuthError(message = "") {
   const normalized = String(message).toLowerCase();
@@ -30,6 +31,7 @@ export default function AdminLogin({ darkMode }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (IS_REVIEW_PREVIEW) return;
     setLoading(true);
     setError(null);
     try {
@@ -54,10 +56,10 @@ export default function AdminLogin({ darkMode }) {
             <Lock size={28} className="text-yellow-500" />
           </div>
           <h2 className="text-xl font-bold">Panel Admina</h2>
-          <p className={`text-sm mt-1 ${darkMode ? "text-gray-400" : "text-gray-500"}`}>Zaloguj sie aby kontynuowac</p>
+          <p className={`text-sm mt-1 ${darkMode ? "text-gray-400" : "text-gray-500"}`}>{IS_REVIEW_PREVIEW ? PREVIEW_READ_ONLY_MESSAGE : 'Zaloguj sie aby kontynuowac'}</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        {!IS_REVIEW_PREVIEW && <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1">
             <label className={`block text-sm font-medium ${darkMode ? "text-gray-300" : "text-gray-700"}`}>Email</label>
             <div className="relative">
@@ -103,7 +105,7 @@ export default function AdminLogin({ darkMode }) {
           >
             {loading ? "Logowanie..." : "Zaloguj sie"}
           </button>
-        </form>
+        </form>}
       </div>
     </div>
   );

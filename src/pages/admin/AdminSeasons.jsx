@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { supabase } from "../../lib/supabase";
+import { saveSeason } from "./utils/seasonDraft";
 import AdminFormField from "./components/AdminFormField";
 import AdminTable from "./components/AdminTable";
 import AdminModal from "./components/AdminModal";
@@ -9,7 +10,8 @@ import AdminConfirmDanger from "./components/AdminConfirmDanger";
 
 export default function AdminSeasons({ darkMode }) {
   const [seasons, setSeasons] = useState([]);
-  const [leagues, setLeagues] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(true);
   const [alert, setAlert] = useState({ type: null, message: null });
   const [showForm, setShowForm] = useState(false);
@@ -32,22 +34,15 @@ export default function AdminSeasons({ darkMode }) {
   const loadData = useCallback(async () => {
     setLoading(true);
 
-    const [{ data: seasonRows, error: seasonsError }, { data: leagueRows, error: leaguesError }] = await Promise.all([
-      supabase.from("seasons").select("*").order("year", { ascending: false }),
-      supabase.from("leagues").select("*").order("display_order"),
-    ]);
-
-    if (seasonsError || leaguesError) {
-      setAlert({
-        type: "error",
-        message: seasonsError?.message || leaguesError?.message || "Nie udalo sie zaladowac sezonow.",
-      });
-    } else {
+    try {
+      const { data: seasonRows, error } = await supabase.from("seasons").select("*").order("year", { ascending: false });
+      if (error) throw error;
       setSeasons(seasonRows || []);
-      setLeagues(leagueRows || []);
+    } catch (error) {
+      setAlert({ type: "error", message: error.message || "Nie udało się załadować sezonów." });
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -64,6 +59,7 @@ export default function AdminSeasons({ darkMode }) {
   };
 
   const resetForm = () => {
+    setFormError("");
     setForm({
       year: new Date().getFullYear() + 1,
       name: "",
@@ -86,51 +82,30 @@ export default function AdminSeasons({ darkMode }) {
       end_date: form.end_date || null,
     };
 
-    if (form.is_current) {
-      await supabase.from("seasons").update({ is_current: false }).eq("is_current", true);
+    if (saving) return;
+    setSaving(true);
+    setFormError("");
+    try {
+      await saveSeason(supabase, {
+        ...payload, id: editId, updated_at: seasons.find(season => season.id === editId)?.updated_at,
+      });
+      setAlert({
+        type: "success",
+        message: editId ? "Sezon został zaktualizowany." : "Sezon został utworzony.",
+      });
+      setShowForm(false);
+      setEditId(null);
+      resetForm();
+      await loadData();
+    } catch (error) {
+      setFormError(error.message || "Nie udało się zapisać sezonu.");
+    } finally {
+      setSaving(false);
     }
-
-    const result = editId
-      ? await supabase.from("seasons").update(payload).eq("id", editId).select().single()
-      : await supabase.from("seasons").insert(payload).select().single();
-
-    if (result.error) {
-      setAlert({ type: "error", message: result.error.message });
-      return;
-    }
-
-    if (!editId && leagues.length > 0) {
-      const entries = leagues.map((league) => ({
-        season_id: result.data.id,
-        league_id: league.id,
-        points_win: 3,
-        points_draw: 1,
-        points_loss: 0,
-        walkover_goals_winner: 3,
-        walkover_goals_loser: 0,
-        promotion_spots: league.code === "1st" ? 0 : 2,
-        relegation_spots: league.code === "3rd" ? 0 : 2,
-        yellow_card_suspension_threshold: 3,
-      }));
-
-      const { error: seasonLeaguesError } = await supabase.from("season_leagues").insert(entries);
-      if (seasonLeaguesError) {
-        setAlert({ type: "error", message: seasonLeaguesError.message });
-        return;
-      }
-    }
-
-    setAlert({
-      type: "success",
-      message: editId ? "Sezon zostal zaktualizowany." : "Sezon zostal utworzony.",
-    });
-    setShowForm(false);
-    setEditId(null);
-    resetForm();
-    loadData();
   };
 
   const handleEdit = (season) => {
+    setFormError("");
     setForm({
       year: season.year,
       name: season.name,
@@ -144,36 +119,24 @@ export default function AdminSeasons({ darkMode }) {
   };
 
   const handleDelete = (season) => {
-    setDangerTarget(season);
-  };
-
-  const deleteSeasonDependencies = async (seasonId) => {
-    const cleanupSteps = [
-      { table: "news", label: "aktualnosci" },
-      { table: "polls", label: "ankiety" },
-      { table: "gallery_albums", label: "galerie" },
-      { table: "tournaments", label: "turnieje" },
-    ];
-
-    for (const step of cleanupSteps) {
-      const { error } = await supabase.from(step.table).delete().eq("season_id", seasonId);
-      if (error) {
-        throw new Error(`Nie udalo sie usunac danych powiazanych z sezonem (${step.label}): ${error.message}`);
-      }
+    if (season.is_current) {
+      setAlert({ type: "error", message: "Przed usunięciem wybierz inny sezon jako bieżący." });
+      return;
     }
+    setDangerTarget(season);
   };
 
   const executeDelete = async () => {
     if (!dangerTarget) return;
-
     try {
-      await deleteSeasonDependencies(dangerTarget.id);
-
-      const { error } = await supabase.from("seasons").delete().eq("id", dangerTarget.id);
-      if (error) {
-        throw new Error(error.message);
-      }
-
+      const { data, error } = await supabase.rpc("delete_mlpn_season", {
+        p_id: dangerTarget.id, p_updated_at: dangerTarget.updated_at,
+      });
+      if (error) throw error;
+      if (data !== dangerTarget.id) throw new Error("Brak potwierdzenia usunięcia sezonu.");
+      window.dispatchEvent(new CustomEvent("mlpn:seasons-changed", {
+        detail: { year: dangerTarget.year, isCurrent: false, deleted: true },
+      }));
       setAlert({ type: "success", message: "Sezon zostal usuniety." });
       await loadData();
     } catch (error) {
@@ -299,11 +262,12 @@ export default function AdminSeasons({ darkMode }) {
 
       <AdminModal
         isOpen={showForm}
-        onClose={() => setShowForm(false)}
+        onClose={() => { if (!saving) setShowForm(false); }}
         title={editId ? "Edytuj sezon" : "Nowy sezon"}
         darkMode={darkMode}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && <p role="alert" className="text-sm text-red-500">{formError}</p>}
           <div className="grid grid-cols-2 gap-4">
             <AdminFormField
               label="Rok"
@@ -333,6 +297,8 @@ export default function AdminSeasons({ darkMode }) {
             value={form.status}
             onChange={handleChange}
             darkMode={darkMode}
+            required
+            includeEmptyOption={false}
             options={[
               { value: "planned", label: "Planowany" },
               { value: "active", label: "Aktywny" },
@@ -360,7 +326,8 @@ export default function AdminSeasons({ darkMode }) {
           </div>
 
           <AdminFormField
-            label="Biezacy sezon"
+            label="Bieżący sezon"
+            disabled={!!seasons.find(row => row.id === editId)?.is_current}
             name="is_current"
             type="checkbox"
             value={form.is_current}
@@ -371,6 +338,7 @@ export default function AdminSeasons({ darkMode }) {
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setShowForm(false)}
               className={`px-4 py-2 rounded-xl text-sm ${textMuted} hover:bg-white/5`}
             >
@@ -378,6 +346,7 @@ export default function AdminSeasons({ darkMode }) {
             </button>
             <button
               type="submit"
+              disabled={saving}
               className="px-4 py-2 rounded-xl bg-yellow-500 text-black font-medium text-sm hover:bg-yellow-400"
             >
               {editId ? "Zapisz" : "Utworz sezon"}

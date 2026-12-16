@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { IS_REVIEW_PREVIEW, PREVIEW_READ_ONLY_MESSAGE } from '../lib/readOnlyPreview';
 import {
   hasAnyPermission,
   hasGrantedPermissions,
@@ -50,7 +51,7 @@ function applyStoredPostLoginRoute() {
 }
 
 function getOAuthCallbackParams() {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || window.location.pathname.replace(/\/+$/, '') !== '/auth/staff-callback') return null;
 
   const params = new URLSearchParams(window.location.search || '');
   const code = params.get('code');
@@ -58,6 +59,18 @@ function getOAuthCallbackParams() {
 
   if (!code && !error) return null;
   return { code, error };
+}
+
+// A remount during the callback must not redeem the same one-use PKCE code twice.
+let staffExchange;
+function exchangeStaffCode(code) {
+  if (staffExchange?.code === code) return staffExchange.promise;
+  const promise = withTimeout(supabase.auth.exchangeCodeForSession(code), AUTH_TIMEOUT_MS, 'OAuth callback')
+    .finally(() => {
+      if (staffExchange?.promise === promise) staffExchange = null;
+    });
+  staffExchange = { code, promise };
+  return promise;
 }
 
 async function getInitialSession() {
@@ -68,11 +81,7 @@ async function getInitialSession() {
   }
 
   if (callbackParams?.code) {
-    const { data, error } = await withTimeout(
-      supabase.auth.exchangeCodeForSession(callbackParams.code),
-      AUTH_TIMEOUT_MS,
-      'OAuth callback'
-    );
+    const { data, error } = await exchangeStaffCode(callbackParams.code);
 
     if (error) {
       throw error;
@@ -102,15 +111,14 @@ function clearOAuthCallbackUrl() {
 }
 
 function clearStoredAuth() {
-  const shouldRemove = (key) => key === 'mlpn-auth' || key.startsWith('sb-');
-
-  Object.keys(localStorage)
-    .filter(shouldRemove)
-    .forEach((key) => localStorage.removeItem(key));
-
-  Object.keys(sessionStorage)
-    .filter(shouldRemove)
-    .forEach((key) => sessionStorage.removeItem(key));
+  const keys = ['mlpn-auth', 'mlpn-auth-code-verifier', 'mlpn-auth-user', POST_LOGIN_ROUTE_KEY];
+  for (const storage of ['localStorage', 'sessionStorage']) {
+    try {
+      keys.forEach(key => window[storage].removeItem(key));
+    } catch {
+      // Storage restrictions must not prevent clearing the in-memory staff profile.
+    }
+  }
 }
 
 async function fetchProfile(userId) {
@@ -150,7 +158,7 @@ function withTimeout(promise, timeoutMs, label) {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!IS_REVIEW_PREVIEW);
   const loadingTimeout = useRef(null);
   const initialized = useRef(false);
   const isMounted = useRef(true);
@@ -218,6 +226,7 @@ export function AuthProvider({ children }) {
   };
 
   useEffect(() => {
+    if (IS_REVIEW_PREVIEW) return;
     isMounted.current = true;
     startLoadingGuard();
 
@@ -259,6 +268,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   async function signIn(email, password) {
+    if (IS_REVIEW_PREVIEW) throw new Error(PREVIEW_READ_ONLY_MESSAGE);
     setLoading(true);
     startLoadingGuard();
 
@@ -284,6 +294,7 @@ export function AuthProvider({ children }) {
   }
 
   async function signInWithProvider(provider, { next = '/' } = {}) {
+    if (IS_REVIEW_PREVIEW) throw new Error(PREVIEW_READ_ONLY_MESSAGE);
     setLoading(true);
     startLoadingGuard();
 
@@ -293,7 +304,7 @@ export function AuthProvider({ children }) {
         supabase.auth.signInWithOAuth({
           provider,
           options: {
-            redirectTo: `${window.location.origin}/auth/callback`,
+            redirectTo: `${window.location.origin}/auth/staff-callback`,
           },
         }),
         AUTH_TIMEOUT_MS,
@@ -312,17 +323,19 @@ export function AuthProvider({ children }) {
   }
 
   async function signOut() {
+    if (IS_REVIEW_PREVIEW) return;
     setLoading(true);
     startLoadingGuard();
 
     try {
-      const { error } = await withTimeout(supabase.auth.signOut(), AUTH_TIMEOUT_MS, 'sign out');
+      const { error } = await withTimeout(supabase.auth.signOut({ scope: 'local' }), AUTH_TIMEOUT_MS, 'sign out');
       if (error) {
         throw error;
       }
     } catch (err) {
       console.error('signOut error:', err);
     } finally {
+      syncRequestId.current += 1;
       clearStoredAuth();
       setUser(null);
       setProfile(null);

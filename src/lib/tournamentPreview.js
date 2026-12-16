@@ -1,12 +1,24 @@
+import { withAppBasePath } from './appPaths';
 import config from "../data/tournamentPreviewConfig.json";
+import paths from './catalogPaths.json';
 
+export const TOURNAMENT_PUBLIC_SLUG = paths.tournaments;
+export const TOURNAMENT_PUBLIC_CONTEXT = "tournaments";
 export const TOURNAMENT_PREVIEW_SLUG = config.slug;
 export const TOURNAMENT_PREVIEW_CONTEXT = config.context;
-export const TOURNAMENT_PREVIEW_BASE = `/${config.slug}`;
+export const TOURNAMENT_PREVIEW_BASE = withAppBasePath(`/${config.slug}`);
 export const TOURNAMENT_PREVIEW_MANIFEST = `${TOURNAMENT_PREVIEW_BASE}/manifest.webmanifest`;
 const manifestStates = new WeakMap();
 const TABS = new Set(["mecze", "grupy", "drabinka", "statystyki", "druzyny", "organizator"]);
 const PROFILES = new Set(["druzyna", "zawodnik", "mecz"]);
+
+export function isTournamentPage(context) {
+  return context === TOURNAMENT_PUBLIC_CONTEXT || context === TOURNAMENT_PREVIEW_CONTEXT;
+}
+
+export function tournamentBasePath(context) {
+  return withAppBasePath("/" + (context === TOURNAMENT_PREVIEW_CONTEXT ? TOURNAMENT_PREVIEW_SLUG : TOURNAMENT_PUBLIC_SLUG));
+}
 
 export function normalizeTournamentPreviewRoute(route) {
   const value = String(route || "home").replace(/^\/+|\/+$/g, "");
@@ -18,32 +30,41 @@ export function normalizeTournamentPreviewRoute(route) {
   return "home";
 }
 
-export function tournamentPreviewPath(route = "home") {
+export function tournamentPath(context, route = "home") {
+  const base = tournamentBasePath(context);
   const section = normalizeTournamentPreviewRoute(route);
-  return section === "home" ? TOURNAMENT_PREVIEW_BASE : `${TOURNAMENT_PREVIEW_BASE}/${section}`;
+  return section === "home" ? base : `${base}/${section}`;
 }
 
-function isPreviewManifest(link, doc) {
+export function tournamentPreviewPath(route) {
+  return tournamentPath(TOURNAMENT_PREVIEW_CONTEXT, route);
+}
+
+function isTournamentManifest(link, doc) {
   if (!link?.getAttribute("href")) return false;
-  try { return new URL(link.getAttribute("href"), doc.baseURI).pathname === TOURNAMENT_PREVIEW_MANIFEST; }
+  try {
+    const path = new URL(link.getAttribute("href"), doc.baseURI).pathname;
+    return [TOURNAMENT_PUBLIC_CONTEXT, TOURNAMENT_PREVIEW_CONTEXT]
+      .some(context => path === `${tournamentBasePath(context)}/manifest.webmanifest`);
+  }
   catch { return false; }
 }
 
-// Installed previews must reopen the hidden catalogue rather than public home.
-// Preserve a pre-existing manifest exactly, including custom hrefs/attributes.
-export function syncTournamentPreviewManifest(enabled, doc = document) {
+// Each tournament catalogue has an independent installed-app identity and scope.
+// Preserve the main site's original manifest, including custom attributes.
+export function syncTournamentManifest(context, doc = document) {
   let state = manifestStates.get(doc);
-  if (!enabled) {
+  if (!isTournamentPage(context)) {
     if (state) {
       if (state.created) state.link.remove();
       else if (state.previousHref == null) state.link.removeAttribute("href");
       else state.link.setAttribute("href", state.previousHref);
       manifestStates.delete(doc);
     } else {
-      // A dedicated HTML entry already has the preview href before React starts.
+      // A dedicated HTML entry already has its own href before React starts.
       // The initial home-state effect can run once before routing is restored.
       const link = doc.querySelector('link[rel="manifest"]');
-      if (isPreviewManifest(link, doc)) link.setAttribute("href", "/manifest.json");
+      if (isTournamentManifest(link, doc)) link.setAttribute("href", withAppBasePath("/manifest.json"));
     }
     return;
   }
@@ -53,8 +74,12 @@ export function syncTournamentPreviewManifest(enabled, doc = document) {
     if (!link) {
       link = doc.createElement("link"); link.rel = "manifest"; doc.head.appendChild(link);
     }
-    state = { link, created, previousHref: isPreviewManifest(link, doc) ? "/manifest.json" : link.getAttribute("href") };
+    state = { link, created, previousHref: isTournamentManifest(link, doc) ? withAppBasePath("/manifest.json") : link.getAttribute("href") };
     manifestStates.set(doc, state);
   }
-  state.link.setAttribute("href", TOURNAMENT_PREVIEW_MANIFEST);
+  state.link.setAttribute("href", `${tournamentBasePath(context)}/manifest.webmanifest`);
+}
+
+export function syncTournamentPreviewManifest(enabled, doc = document) {
+  syncTournamentManifest(enabled ? TOURNAMENT_PREVIEW_CONTEXT : null, doc);
 }

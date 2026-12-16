@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { Ban, Edit3, KeyRound, PauseCircle, Search, Shield, Trash2, Undo2, UserPlus, Users, UserRound } from "lucide-react";
 import { supabase } from "../../lib/supabase";
+import { IS_REVIEW_PREVIEW } from "../../lib/readOnlyPreview";
 import { useAuth } from "../../contexts/AuthContext";
 import {
   ADMIN_PERMISSION_GROUPS,
@@ -14,7 +15,7 @@ import {
 import AdminAlert from "./components/AdminAlert";
 import AdminFormField from "./components/AdminFormField";
 import AdminPermissionTree from "./components/AdminPermissionTree";
-import { countAccountGroups, filterAccountDirectory, getAccountGroup, getAccountRoleLabel } from "../../lib/accountDirectory";
+import { fetchAccountDirectory, indexAccountDirectory, getAccountGroup, getAccountRoleLabel } from "../../lib/accountDirectory";
 import "./AdminUsers.css";
 import {
   canChangeProfilePermission,
@@ -27,6 +28,7 @@ import {
 
 const supabaseUrl = process.env.REACT_APP_SUPABASE_URL || "";
 const supabaseAnonKey = process.env.REACT_APP_SUPABASE_ANON_KEY || "";
+const PAGE_SIZE = 50;
 
 const STATUS_OPTIONS = [
   { value: "active", label: "Aktywne" },
@@ -52,6 +54,7 @@ function createAccountForm() {
 }
 
 function createEphemeralAuthClient(storageKeySuffix) {
+  if (IS_REVIEW_PREVIEW) return supabase;
   return createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
       persistSession: false,
@@ -84,6 +87,9 @@ export default function AdminUsers({ darkMode }) {
   const isAdmin = isActiveProfileAdmin(profile);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [page, setPage] = useState(1);
+  const request = useRef(null);
   const [saving, setSaving] = useState(false);
   const [schemaUpdateRequired, setSchemaUpdateRequired] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -110,10 +116,19 @@ export default function AdminUsers({ darkMode }) {
     canSuspendUsers ||
     canEditUsers ||
     canManagePermissions;
-  const accountCounts = countAccountGroups(users);
-  const visibleUsers = filterAccountDirectory(users, { group: accountGroup, query: search, status: statusFilter });
+  const directory = useMemo(() => indexAccountDirectory(users), [users]);
+  const accountCounts = directory.counts;
+  const filteredUsers = useMemo(() => directory.filter({ group: accountGroup, query: search, status: statusFilter }),
+    [directory, accountGroup, search, statusFilter]);
+  const pageCount = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const offset = (currentPage - 1) * PAGE_SIZE;
+  const visibleUsers = filteredUsers.slice(offset, offset + PAGE_SIZE);
   const groupLabel = accountGroup === "staff" ? "Obsługa MLPN" : "Użytkownicy";
-  const editingUser = users.find((user) => user.id === editId) || null;
+  const editingUser = useMemo(() => {
+    const user = directory.byId.get(editId);
+    return user ? { ...user, permissions: normalizePermissions(user.permissions), account_status: user.account_status || "active" } : null;
+  }, [directory, editId]);
   const canEditDetails = canEditProfileDetails(profile, editingUser);
   const canEditSensitiveFields = isAdmin || (editingUser?.id !== profile?.id && canManageProfileTarget(profile, editingUser));
   const canTogglePermission = (key, value) => canChangeProfilePermission(profile, editingUser, key, value);
@@ -128,49 +143,34 @@ export default function AdminUsers({ darkMode }) {
     message.includes("Could not find the 'email' column");
 
   const loadUsers = useCallback(async () => {
+    request.current?.abort();
+    setLoadError(false);
+    setUsers([]);
     if (!canManageAnyUsers) {
-      setUsers([]); setLoading(false);
-      return;
-    }
-    setLoading(true);
-
-    const { error: schemaError } = await supabase
-      .from("profiles")
-      .select("email, first_name, last_name, permissions, account_status")
-      .limit(1);
-
-    const schemaMissing = isSchemaError(schemaError?.message || "");
-    setSchemaUpdateRequired(schemaMissing);
-
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.error("Blad ladowania uzytkownikow:", error);
-      setAlert({
-        type: "error",
-        message: schemaMissing
-          ? "Baza nie jest jeszcze zaktualizowana. Uruchom w Supabase plik: supabase/migrations/017_user_permissions.sql"
-          : error.message || "Nie udalo sie zaladowac kont.",
-      });
-      setUsers([]);
       setLoading(false);
       return;
     }
-
-    setUsers((data || []).map((user) => ({
-      ...user,
-      permissions: normalizePermissions(user.permissions),
-      account_status: user.account_status || "active",
-    })));
-    setLoading(false);
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    try {
+      const data = await fetchAccountDirectory(supabase, controller.signal);
+      if (controller.signal.aborted) return;
+      setSchemaUpdateRequired(false);
+      setUsers(data);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setSchemaUpdateRequired(isSchemaError(error?.message || ""));
+      setLoadError(true);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
   }, [canManageAnyUsers]);
 
   useEffect(() => {
     loadUsers();
-  }, [loadUsers]);
+    return () => request.current?.abort();
+  }, [loadUsers, profile?.id]);
 
   const resetForm = () => {
     setForm(createAccountForm());
@@ -182,6 +182,7 @@ export default function AdminUsers({ darkMode }) {
   const changeAccountGroup = (group) => {
     if (saving) return;
     setAccountGroup(group);
+    setPage(1);
     resetForm();
   };
 
@@ -300,11 +301,13 @@ export default function AdminUsers({ darkMode }) {
       updatePayload.password = form.new_password;
     }
 
-    const { error: updateError } = await authClient.auth.updateUser(updatePayload);
-    await authClient.auth.signOut();
-
-    if (updateError) {
-      throw new Error(updateError.message || "Nie udalo sie zaktualizowac danych logowania.");
+    try {
+      const { error: updateError } = await authClient.auth.updateUser(updatePayload);
+      if (updateError) {
+        throw new Error(updateError.message || "Nie udalo sie zaktualizowac danych logowania.");
+      }
+    } finally {
+      await authClient.auth.signOut({ scope: "local" });
     }
   };
 
@@ -437,7 +440,7 @@ export default function AdminUsers({ darkMode }) {
             if (profileError) throw profileError;
           }
         } finally {
-          await authClient.auth.signOut();
+          await authClient.auth.signOut({ scope: "local" });
         }
 
         const requiresEmailConfirmation = !signUpData?.session;
@@ -451,6 +454,7 @@ export default function AdminUsers({ darkMode }) {
       }
 
       resetForm();
+      if (!isEditing || getAccountGroup(profilePayload) !== accountGroup) setPage(1);
       setAccountGroup(getAccountGroup(profilePayload));
       await loadUsers();
     } catch (error) {
@@ -609,7 +613,7 @@ export default function AdminUsers({ darkMode }) {
               changeAccountGroup(nextIndex === 0 ? "users" : "staff");
               event.currentTarget.parentElement.querySelectorAll('button')[nextIndex]?.focus();
             }}>
-            <Icon size={20} aria-hidden="true" /><span>{label} ({accountCounts[group]})</span>
+            <Icon size={20} aria-hidden="true" /><span>{label}{!loading && !loadError && ` (${accountCounts[group]})`}</span>
           </button>)}
       </div>}
 
@@ -819,17 +823,33 @@ export default function AdminUsers({ darkMode }) {
         {canManageAnyUsers && <div className="mlpn-account-filters">
           <label className="mlpn-account-search"><span><Search size={16} aria-hidden="true" />Szukaj konta</span>
             <input type="search" aria-label="Szukaj konta" placeholder="Imię, nazwisko lub e-mail" value={search}
-              onChange={event => setSearch(event.target.value)} /></label>
-          <label><span>Status kont</span><select aria-label="Status kont" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+              onChange={event => { setSearch(event.target.value); setPage(1); }} /></label>
+          <label><span>Status kont</span><select aria-label="Status kont" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); setPage(1); }}>
             <option value="all">Wszystkie statusy</option>{STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select></label>
-          {!loading && <p role="status">Wyświetlono {visibleUsers.length} z {accountCounts[accountGroup]}</p>}
+          {!loading && !loadError && <p role="status">{pageCount > 1
+            ? `Konta ${offset + 1}–${offset + visibleUsers.length} z ${filteredUsers.length}`
+            : `Wyświetlono ${visibleUsers.length} z ${accountCounts[accountGroup]}`}</p>}
+          {pageCount > 1 && <nav className="mlpn-account-pages" aria-label="Strony kont">
+            <button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Poprzednia</button>
+            <label>Strona
+              <select aria-label="Strona kont" value={currentPage} onChange={event => setPage(Number(event.target.value))}>
+                {Array.from({ length: pageCount }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+              </select>
+            </label>
+            <button type="button" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>Następna</button>
+          </nav>}
         </div>}
 
         {!canManageAnyUsers ? (
           <div className={`p-8 text-center ${textMuted}`}>Brak uprawnien do przegladania i edycji kont.</div>
         ) : loading ? (
-          <div className={`p-8 text-center ${textMuted}`}>Ladowanie...</div>
+          <div className={`p-8 text-center ${textMuted}`} role="status">Ładowanie kont…</div>
+        ) : loadError ? (
+          <div className={`p-8 text-center ${textMuted}`} role="alert">
+            Nie udało się pobrać pełnej listy kont.
+            <button type="button" onClick={loadUsers} className="ml-2 font-semibold underline">Spróbuj ponownie</button>
+          </div>
         ) : visibleUsers.length === 0 ? (
           <div className={`p-8 text-center ${textMuted}`}>{
             search || statusFilter !== "all" ? "Brak kont pasujących do filtrów."
@@ -849,7 +869,7 @@ export default function AdminUsers({ darkMode }) {
                         ? "bg-red-500/20 text-red-400"
                         : "bg-blue-500/20 text-blue-400"
                     }`}>
-                      {getAccountGroup(user) === "staff" ? <Shield size={16} aria-hidden="true" /> : <UserRound size={16} aria-hidden="true" />}
+                      {accountGroup === "staff" ? <Shield size={16} aria-hidden="true" /> : <UserRound size={16} aria-hidden="true" />}
                     </div>
 
                     <div className="min-w-0">

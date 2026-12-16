@@ -1,4 +1,5 @@
 import { publicSupabase, supabase } from "../lib/supabase";
+import { IS_REVIEW_PREVIEW, PREVIEW_READ_ONLY_MESSAGE } from "../lib/readOnlyPreview";
 
 export const CONTACT_LIMITS = { name: 120, email: 254, subject: 160, message: 5000 };
 export const CONTACT_STATUSES = ["new", "read", "archived"];
@@ -46,6 +47,7 @@ async function withTimeout(query) {
 
 export function getContactSubmissionError(error) {
   const code = `${error?.code || ""} ${error?.message || ""}`;
+  if (code.includes("PREVIEW_READ_ONLY")) return PREVIEW_READ_ONLY_MESSAGE;
   if (code.includes("CONTACT_RATE_LIMIT")) return "Wysłano zbyt wiele wiadomości w krótkim czasie. Odczekaj kilka minut i spróbuj ponownie. Treść formularza została zachowana.";
   if (code.includes("CONTACT_INVALID_INPUT")) return "Sprawdź dane w formularzu i spróbuj ponownie. Wiadomość nie została przyjęta.";
   if (code.includes("CONTACT_SUBMISSION_CONFLICT")) return "Nie udało się potwierdzić tej wersji wiadomości. Odśwież stronę dopiero po skopiowaniu jej treści.";
@@ -53,6 +55,7 @@ export function getContactSubmissionError(error) {
 }
 
 export async function submitContactMessage(fields, submissionId) {
+  if (IS_REVIEW_PREVIEW) throw Object.assign(new Error(PREVIEW_READ_ONLY_MESSAGE), { code: 'PREVIEW_READ_ONLY' });
   if (Object.keys(validateContactFields(fields)).length || !UUID_PATTERN.test(submissionId || "")) throw new Error("CONTACT_INVALID_INPUT");
   const values = normalizeContactFields(fields);
   const { data, error } = await withTimeout(publicSupabase.rpc("submit_contact_message", {

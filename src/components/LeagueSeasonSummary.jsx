@@ -1,3 +1,4 @@
+import { withAppBasePath } from '../lib/appPaths';
 import React, { useId, useRef, useState } from 'react';
 import { Award, Crosshair, Goal, ShieldCheck, Trophy } from 'lucide-react';
 import './LeagueSeasonSummary.css';
@@ -36,7 +37,7 @@ function PlayerProfileLink({ player, year, playerHref, openPlayer, className, ch
     <a
       className={className}
       title={title}
-      href={playerHref?.(player.playerId) || `/zawodnik/${encodeURIComponent(player.playerId)}?sezon=${year}`}
+      href={withAppBasePath(playerHref?.(player.playerId) || `/zawodnik/${encodeURIComponent(player.playerId)}?sezon=${year}`)}
       onClick={event => {
         if (!openPlayer || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();

@@ -1,3 +1,4 @@
+import { withAppBasePath } from './appPaths';
 const PU = process.env.PUBLIC_URL || "";
 
 export const logoByTeam = {
@@ -61,9 +62,22 @@ const localLogoByNormalizedTeam = Object.fromEntries(
 );
 
 export function getLocalTeamLogo(team) {
-  return logoByTeam[team] || localLogoByNormalizedTeam[normalizeTeamLogoKey(team)] || "";
+  return Object.prototype.hasOwnProperty.call(logoByTeam, team)
+    ? logoByTeam[team] : localLogoByNormalizedTeam[normalizeTeamLogoKey(team)] || "";
 }
 
+// Graphics preserve the club's supplied artwork and fall back to the bundled file.
 export function resolveTeamLogo(team, logoUrl) {
-  return String(logoUrl || "").trim() || getLocalTeamLogo(team);
+  const supplied = String(logoUrl || "").trim();
+  return supplied ? withAppBasePath(supplied) : getLocalTeamLogo(team);
+}
+
+function isSupabaseStorageUrl(value) {
+  return /supabase\.co\/storage\/v1\/object\//i.test(String(value || ""));
+}
+
+export function resolvePreferredTeamLogo(team, logoUrl) {
+  const localLogo = getLocalTeamLogo(team);
+  if (localLogo && (!logoUrl || isSupabaseStorageUrl(logoUrl))) return localLogo;
+  return resolveTeamLogo(team, logoUrl);
 }

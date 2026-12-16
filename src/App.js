@@ -1,4 +1,9 @@
-﻿import React, { useEffect, useMemo, useState, useRef } from "react";
+import { usePollVotes, pollClosed } from './hooks/usePollVotes';
+import { getTeamRecentMatches } from './lib/teamResults';
+import { stripAppBasePath, withAppBasePath } from './lib/appPaths';
+import { IS_SIMULATION, SIMULATION_DATE, simulationNow } from './lib/reviewSimulation';
+import { warsawClock } from './lib/myTeam';
+import React, { useEffect, useMemo, useState, useRef } from "react";
 import {
   Sun,
   Moon,
@@ -16,8 +21,6 @@ import {
   ChevronRight,
   ChevronLeft,
   ChevronDown,
-  ChevronsLeft,
-  ChevronsRight,
   Phone,
   Mail,
   Video,
@@ -28,19 +31,37 @@ import {
   LogIn,
   LogOut,
   Archive,
+  BookOpen,
+  Gamepad2,
 } from "lucide-react";
 import { useAuth } from "./contexts/AuthContext";
 import AdminPanel from "./pages/admin/AdminPanel";
 import ContactForm from "./components/ContactForm";
+import PlayerAppearances from "./components/PlayerAppearances";
+import SeasonNavigation from "./components/SeasonNavigation";
 import LeagueSeasonSummary from "./components/LeagueSeasonSummary";
 import SeasonHonoursCarousel from "./components/SeasonHonoursCarousel";
+import MainNavigation, { MobileNavigation } from "./components/MainNavigation";
+import MatchParticipants, { PlayerProfileLink } from "./components/MatchParticipants";
+import MatchDetailsDialog from "./components/MatchDetailsDialog";
+import HomeMatchTimeline from "./components/HomeMatchTimeline";
+import MatchSchedulePage from "./components/MatchSchedulePage";
+import { isMissingMatchResult } from "./components/MatchTimelineParts";
+import MemberAccount from "./components/MemberAccount";
+import MemberToolbar from "./components/MemberToolbar";
+import WhatsNewDialog, { WhatsNewPage, useWhatsNewAnnouncement } from "./components/WhatsNew";
+import { buildMatchParticipants } from "./lib/matchParticipants";
+import { normalizeGameRoute, gamePath } from "./lib/gamesRoutes";
+import { getLocalTeamLogo, logoByTeam, resolvePreferredTeamLogo } from "./lib/teamLogos";
 import { season2026Honours } from "./data/season2026Honours";
 import { useMLPNData } from "./hooks/useMLPNData";
-import { BOOK_PREVIEW_SLUG, BOOK_PREVIEW_SECTION, syncBookPreviewMetadata } from "./lib/bookPreview";
-import { TOURNAMENT_PREVIEW_SLUG, TOURNAMENT_PREVIEW_CONTEXT, TOURNAMENT_PREVIEW_BASE, normalizeTournamentPreviewRoute, tournamentPreviewPath, syncTournamentPreviewManifest } from "./lib/tournamentPreview";
+import { BOOK_PUBLIC_SLUG, BOOK_PUBLIC_SECTION, BOOK_PREVIEW_SLUG, BOOK_PREVIEW_SECTION, isBookSection, syncBookPreviewMetadata } from "./lib/bookPreview";
+import {
+  TOURNAMENT_PUBLIC_SLUG, TOURNAMENT_PUBLIC_CONTEXT, TOURNAMENT_PREVIEW_SLUG, TOURNAMENT_PREVIEW_CONTEXT,
+  isTournamentPage, normalizeTournamentPreviewRoute, tournamentBasePath, tournamentPath, syncTournamentManifest,
+} from "./lib/tournamentPreview";
 import { getLeagueRules, getPromotionRowsForLeague, getRelegationRowsForLeague } from "./lib/leagueRules";
 import { applyLiveFixturesToTable, sortStandingsForDisplay } from "./lib/standingsRanking";
-import { getLocalTeamLogo, logoByTeam } from "./lib/teamLogos";
 import "./components/LeagueTableLayout.css";
 import { compareFixturesChronologically, compareMatchesNewestFirst, fixtureDateSortValue, fixtureTimeSortValue } from "./lib/fixtureChronology";
 import {
@@ -54,8 +75,11 @@ import {
   fetchPlayersDirectory,
 } from "./services/supabaseQueries";
 
+const MLPN_KRS = "0000222872";
+
 const MLPNBookPage = React.lazy(() => import("./pages/MLPNBookPage"));
 const TournamentCenter = React.lazy(() => import("./components/TournamentLiveCenter"));
+const GamesPage = React.lazy(() => import("./pages/GamesPage"));
 
 /* =========================================
    DRUŻYNY (legacy - dane teraz z Supabase)
@@ -162,17 +186,6 @@ function getLeaguesForSeason(season, baseLeagues) {
    MAPA HERBÓW (public/)
    ========================================= */
 const PU = process.env.PUBLIC_URL || "";
-
-function isSupabaseStorageUrl(value) {
-  return /supabase\.co\/storage\/v1\/object\//i.test(String(value || ""));
-}
-
-function resolvePreferredTeamLogo(team, logoUrl) {
-  const localLogo = getLocalTeamLogo(team);
-  if (localLogo && (!logoUrl || isSupabaseStorageUrl(logoUrl))) return localLogo;
-  return logoUrl || localLogo || "";
-}
-
 function assignTeamLogo(map, team, logoUrl) {
   if (!team) return;
   const resolvedLogo = resolvePreferredTeamLogo(team, logoUrl);
@@ -309,7 +322,7 @@ function normalizePublicSponsor(sponsor = {}) {
   return {
     ...sponsor,
     id: sponsor.id || sponsor.profileSlug || sponsor.profile_slug || sponsor.name,
-    logoUrl: sponsor.logoUrl || sponsor.logo_url || "",
+    logoUrl: withAppBasePath(sponsor.logoUrl || sponsor.logo_url || ""),
     websiteUrl: sponsor.websiteUrl || sponsor.website_url || "",
     shortDescription: sponsor.shortDescription || sponsor.short_description || "",
     description: sponsor.description || "",
@@ -360,7 +373,7 @@ function toLoadingSponsorSnapshot(sponsor) {
   return {
     id: sponsor?.id || sponsorRouteId(sponsor) || sponsor?.name || "loading-sponsor",
     name: sponsor?.name || "Partner MLPN",
-    logoUrl: sponsor?.logoUrl || sponsor?.logo_url || "",
+    logoUrl: withAppBasePath(sponsor?.logoUrl || sponsor?.logo_url || ""),
     profileSlug: sponsor?.profileSlug || sponsor?.profile_slug || "",
   };
 }
@@ -495,8 +508,10 @@ const LEAGUE_SLUG_TO_CONTEXT = Object.fromEntries(
 
 const HOME_SECTION_TO_SLUG = {
   home: "",
+  schedule: "harmonogram",
   news: "aktualnosci",
   archive: "archiwum",
+  [BOOK_PUBLIC_SECTION]: BOOK_PUBLIC_SLUG,
   [BOOK_PREVIEW_SECTION]: BOOK_PREVIEW_SLUG,
   polls: "ankiety",
   free: "wolni-zawodnicy",
@@ -527,6 +542,7 @@ const LEAGUE_SLUG_TO_SECTION = Object.fromEntries(
 
 const INFO_SECTION_TO_SLUG = {
   about: "o-nas",
+  whatsNew: "nowosci",
   regulations: "regulamin-ligi",
   sponsors: "sponsorzy",
   rodo: "rodo",
@@ -573,7 +589,8 @@ const INFO_SECTIONS = new Set(Object.keys(INFO_SECTION_TO_SLUG));
 const ADMIN_SECTIONS = new Set(Object.keys(ADMIN_SECTION_TO_SLUG));
 const APP_CONTEXTS = new Set([
   "home",
-  "tournaments",
+  TOURNAMENT_PUBLIC_CONTEXT,
+  "games",
   TOURNAMENT_PREVIEW_CONTEXT,
   "info",
   "admin",
@@ -590,7 +607,8 @@ function normalizeStatsTab(tab) {
 }
 
 function normalizeSectionForContext(context, section) {
-  if (context === TOURNAMENT_PREVIEW_CONTEXT) return normalizeTournamentPreviewRoute(section);
+  if (isTournamentPage(context)) return normalizeTournamentPreviewRoute(section);
+  if (context === "games") return normalizeGameRoute(section);
   if (context === "home") return HOME_SECTIONS.has(section) ? section : "home";
   if (context === "info") return INFO_SECTIONS.has(section) ? section : "about";
   if (LEAGUE_SECTIONS.has(section) && LEAGUE_CONTEXT_TO_SLUG[context]) return section;
@@ -600,64 +618,15 @@ function normalizeSectionForContext(context, section) {
 }
 
 function defaultSectionForContext(context) {
-  if (context === "home" || context === "tournaments") return "home";
+  if (context === "home" || isTournamentPage(context)) return "home";
   if (context === "info") return "about";
   if (context === "admin") return "dashboard";
   return "home";
 }
 
-function contextLabel(context) {
-  return (
-    {
-      home: "Strona główna",
-      tournaments: "Turnieje",
-      "1st": "I Liga",
-      "2nd": "II Liga",
-      "3rd": "III Liga",
-      info: "Informacje",
-      admin: "Panel admina",
-    }[context] || "MLPN"
-  );
-}
-
 function parseRoundParam(value) {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-function getAppBasePath() {
-  const publicUrl = process.env.PUBLIC_URL || "";
-  if (!publicUrl || publicUrl === ".") return "";
-
-  try {
-    const origin =
-      typeof window !== "undefined" && window.location?.origin
-        ? window.location.origin
-        : "https://example.com";
-    const pathname = new URL(publicUrl, origin).pathname.replace(/\/+$/, "");
-    return pathname === "/" ? "" : pathname;
-  } catch {
-    const pathname = String(publicUrl)
-      .replace(/^https?:\/\/[^/]+/i, "")
-      .replace(/\/+$/, "");
-    return pathname === "/" ? "" : pathname;
-  }
-}
-
-function stripAppBasePath(pathname) {
-  const basePath = getAppBasePath();
-  const path = pathname || "/";
-  if (!basePath) return path;
-  if (path === basePath) return "/";
-  if (path.startsWith(`${basePath}/`)) return path.slice(basePath.length) || "/";
-  return path;
-}
-
-function withAppBasePath(path) {
-  const basePath = getAppBasePath();
-  const normalizedPath = path?.startsWith("/") ? path : `/${path || ""}`;
-  if (!basePath) return normalizedPath || "/";
-  return normalizedPath === "/" ? basePath : `${basePath}${normalizedPath}`;
 }
 
 function parseRouteString(route) {
@@ -683,9 +652,9 @@ function parseRouteString(route) {
   // The unlisted preview is entered through its full path, never a return hint.
   const rawSection = [BOOK_PREVIEW_SECTION, TOURNAMENT_PREVIEW_CONTEXT].includes(requestedSection) ? null : requestedSection;
 
-  if (segments[0] === TOURNAMENT_PREVIEW_SLUG) {
+  if (segments[0] === TOURNAMENT_PUBLIC_SLUG || segments[0] === TOURNAMENT_PREVIEW_SLUG) {
     return {
-      activeContext: TOURNAMENT_PREVIEW_CONTEXT,
+      activeContext: segments[0] === TOURNAMENT_PREVIEW_SLUG ? TOURNAMENT_PREVIEW_CONTEXT : TOURNAMENT_PUBLIC_CONTEXT,
       activeSection: normalizeTournamentPreviewRoute(segments.slice(1).join("/")),
       selectedTeam: null, selectedMatchId: null, selectedPlayerId: null, selectedSponsorId: null,
       matchViewMode: "inline", round: null, season,
@@ -752,17 +721,11 @@ function parseRouteString(route) {
     };
   }
 
-  if (segments[0] === "turnieje") {
+  if (segments[0] === "gry") {
     return {
-      activeContext: "tournaments",
-      activeSection: "home",
-      selectedTeam: null,
-      selectedMatchId: null,
-      selectedPlayerId: null,
-      selectedSponsorId: null,
-      matchViewMode: "inline",
-      round: null,
-      season,
+      activeContext: "games", activeSection: normalizeGameRoute(segments[1]),
+      selectedTeam: null, selectedMatchId: null, selectedPlayerId: null, selectedSponsorId: null,
+      matchViewMode: "inline", round: null, season,
     };
   }
 
@@ -832,7 +795,7 @@ function parseHashRoute(hash) {
   return route.activeSection === BOOK_PREVIEW_SECTION || route.activeContext === TOURNAMENT_PREVIEW_CONTEXT ? parseRouteString("/") : route;
 }
 
-function parseBrowserRoute() {
+export function parseBrowserRoute() {
   const hashRoute = String(window.location.hash || "");
   if (hashRoute.replace(/^#/, "").replace(/^\/+/, "").length > 0) {
     return parseHashRoute(hashRoute);
@@ -846,10 +809,10 @@ function parseBrowserRoute() {
 function isAuthCallbackRoute() {
   const path = stripAppBasePath(window.location.pathname).replace(/^\/+|\/+$/g, "");
   const params = new URLSearchParams(window.location.search || "");
-  return path === "auth/callback" || params.has("code") || params.has("error");
+  return path === "auth/callback" || path === "auth/staff-callback" || params.has("code") || params.has("error");
 }
 
-function buildRouteUrl({
+export function buildRouteUrl({
   activeContext,
   activeSection,
   selectedTeam,
@@ -892,10 +855,10 @@ function buildRouteUrl({
     path = `/druzyna/${encodeURIComponent(selectedTeam)}`;
   } else if (selectedMatchId && matchViewMode === "page") {
     path = `/mecz/${encodeURIComponent(selectedMatchId)}`;
-  } else if (baseContext === "tournaments") {
-    path = "/turnieje";
-  } else if (baseContext === TOURNAMENT_PREVIEW_CONTEXT) {
-    path = tournamentPreviewPath(baseSection);
+  } else if (isTournamentPage(baseContext)) {
+    path = tournamentPath(baseContext, baseSection);
+  } else if (baseContext === "games") {
+    path = gamePath(baseSection);
   } else if (baseContext === "info") {
     path = `/info/${INFO_SECTION_TO_SLUG[baseSection] || INFO_SECTION_TO_SLUG.about}`;
   } else if (baseContext === "admin") {
@@ -935,7 +898,7 @@ function fixtureDayNumber(value) {
   );
 }
 
-function getCalendarCurrentRoundForLeague(
+export function getCalendarCurrentRoundForLeague(
   fixtures,
   leagueId,
   totalRoundsByLeague,
@@ -966,10 +929,7 @@ function getCalendarCurrentRoundForLeague(
   // datą, gdy danego dnia nie ma żadnego meczu). Datę kolejki reprezentujemy
   // medianą dat jej meczów, żeby pojedyncze przełożone spotkanie nie zaburzało
   // wyboru.
-  const now = new Date();
-  const todayNum = Math.round(
-    Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000
-  );
+  const todayNum = fixtureDayNumber(warsawClock(simulationNow()).date);
 
   let bestRound = null;
   let bestDistance = Infinity;
@@ -2039,314 +1999,8 @@ function buildFreeAgents() {
 }
 
 /* =========================================
-   TURNIEJE (4 fikcyjne)
-   ========================================= */
-function buildTournaments() {
-  const tournaments = [
-    {
-      id: "t1",
-      name: "Turniej Sierpniowy I",
-      date: "2024-08-10",
-      location: "Orlik – Sulejówek",
-    },
-    {
-      id: "t2",
-      name: "Turniej Sierpniowy II",
-      date: "2024-08-24",
-      location: "Orlik – Sulejówek",
-    },
-    {
-      id: "t3",
-      name: "Turniej Grudniowy I",
-      date: "2024-12-07",
-      location: "Hala sportowa – Halinów",
-    },
-    {
-      id: "t4",
-      name: "Turniej Grudniowy II",
-      date: "2024-12-21",
-      location: "Hala sportowa – Halinów",
-    },
-  ];
-
-  const leagueTeams = LEAGUES.flatMap((lg) => lg.teams);
-  const nonLeagueTeams = [
-    "FC Warriors",
-    "Błyskawica",
-    "Grom United",
-    "Stalowi",
-    "Orły FC",
-    "Tytani",
-    "Sokół",
-    "Młode Wilki",
-    "Imperium",
-    "Feniks",
-    "Sparta",
-    "Legion",
-  ];
-
-  const allPotentialTeams = [...leagueTeams, ...nonLeagueTeams];
-
-  return tournaments.map((t) => {
-    const rng = mulberry32(hashString("tournament|" + t.id));
-    const selected = [];
-    const pool = [...allPotentialTeams];
-
-    for (let i = 0; i < 16 && pool.length > 0; i++) {
-      const idx = Math.floor(rng() * pool.length);
-      selected.push(pool.splice(idx, 1)[0]);
-    }
-
-    const groups = [[], [], [], []];
-    selected.forEach((team, i) => groups[i % 4].push(team));
-
-    const groupMatches = [];
-    groups.forEach((grp, gIdx) => {
-      for (let i = 0; i < grp.length; i++) {
-        for (let j = i + 1; j < grp.length; j++) {
-          groupMatches.push({
-            group: gIdx + 1,
-            home: grp[i],
-            away: grp[j],
-            homeGoals: Math.floor(rng() * 6),
-            awayGoals: Math.floor(rng() * 6),
-          });
-        }
-      }
-    });
-
-    const groupTables = groups.map((grp, gIdx) => {
-      const standings = grp.map((team) => ({
-        team,
-        played: 0,
-        win: 0,
-        draw: 0,
-        loss: 0,
-        gf: 0,
-        ga: 0,
-        pts: 0,
-      }));
-
-      groupMatches
-        .filter((m) => m.group === gIdx + 1)
-        .forEach((m) => {
-          const homeTeam = standings.find((s) => s.team === m.home);
-          const awayTeam = standings.find((s) => s.team === m.away);
-          homeTeam.played++;
-          awayTeam.played++;
-          homeTeam.gf += m.homeGoals;
-          homeTeam.ga += m.awayGoals;
-          awayTeam.gf += m.awayGoals;
-          awayTeam.ga += m.homeGoals;
-          if (m.homeGoals > m.awayGoals) {
-            homeTeam.win++;
-            homeTeam.pts += 3;
-            awayTeam.loss++;
-          } else if (m.homeGoals < m.awayGoals) {
-            awayTeam.win++;
-            awayTeam.pts += 3;
-            homeTeam.loss++;
-          } else {
-            homeTeam.draw++;
-            awayTeam.draw++;
-            homeTeam.pts++;
-            awayTeam.pts++;
-          }
-        });
-
-      standings.sort(
-        (a, b) => b.pts - a.pts || b.gf - b.ga - (a.gf - a.ga) || b.gf - a.gf
-      );
-      return standings;
-    });
-
-    // Ćwierćfinaliści: 2 najlepsze drużyny z każdej grupy
-    // Grupy: A=0, B=1, C=2, D=3
-    const A1 = groupTables[0][0]; // Grupa A, 1. miejsce
-    const A2 = groupTables[0][1]; // Grupa A, 2. miejsce
-    const B1 = groupTables[1][0];
-    const B2 = groupTables[1][1];
-    const C1 = groupTables[2][0];
-    const C2 = groupTables[2][1];
-    const D1 = groupTables[3][0];
-    const D2 = groupTables[3][1];
-
-    // Pary ćwierćfinałowe: A1-B2, B1-A2, C1-D2, D1-C2
-    // Taka struktura zapewnia że drużyny z tej samej grupy spotkają się max w finale
-    const qfPairs = [
-      { home: A1.team, away: B2.team },
-      { home: B1.team, away: A2.team },
-      { home: C1.team, away: D2.team },
-      { home: D1.team, away: C2.team },
-    ];
-
-    const qf = qfPairs.map((pair) => {
-      const homeGoals = Math.floor(rng() * 6);
-      const awayGoals = Math.floor(rng() * 6);
-      return {
-        stage: "QF",
-        home: pair.home,
-        away: pair.away,
-        homeGoals,
-        awayGoals,
-        winner: homeGoals > awayGoals ? pair.home : pair.away,
-      };
-    });
-
-    const sf = [];
-    for (let i = 0; i < 2; i++) {
-      const home = qf[i * 2].winner;
-      const away = qf[i * 2 + 1].winner;
-      const homeGoals = Math.floor(rng() * 6);
-      const awayGoals = Math.floor(rng() * 6);
-      sf.push({
-        stage: "SF",
-        home,
-        away,
-        homeGoals,
-        awayGoals,
-        winner: homeGoals > awayGoals ? home : away,
-        loser: homeGoals > awayGoals ? away : home,
-      });
-    }
-
-    const thirdPlace = {
-      stage: "3rd",
-      home: sf[0].loser,
-      away: sf[1].loser,
-      homeGoals: Math.floor(rng() * 6),
-      awayGoals: Math.floor(rng() * 6),
-    };
-    thirdPlace.winner =
-      thirdPlace.homeGoals > thirdPlace.awayGoals
-        ? thirdPlace.home
-        : thirdPlace.away;
-
-    const final = {
-      stage: "Final",
-      home: sf[0].winner,
-      away: sf[1].winner,
-      homeGoals: Math.floor(rng() * 6),
-      awayGoals: Math.floor(rng() * 6),
-    };
-    final.winner = final.homeGoals > final.awayGoals ? final.home : final.away;
-
-    // Nagrody indywidualne - losowe z uczestników
-    const mvpIdx = Math.floor(rng() * selected.length);
-    const scorerIdx = Math.floor(rng() * selected.length);
-    const gkIdx = Math.floor(rng() * selected.length);
-
-    // Symulujemy statystyki
-    const topScorerGoals = 6 + Math.floor(rng() * 5); // 6-10 bramek
-    const gkCleanSheets = 2 + Math.floor(rng() * 3); // 2-4 czyste konta
-
-    return {
-      ...t,
-      groups,
-      groupMatches,
-      groupTables,
-      playoffs: [...qf, ...sf, thirdPlace, final],
-      champion: final.winner,
-      runnerUp: final.homeGoals > final.awayGoals ? final.away : final.home,
-      thirdPlace: thirdPlace.winner,
-      mvp: { name: "Jan Kowalski", team: selected[mvpIdx] },
-      topScorer: {
-        name: "Adam Nowak",
-        team: selected[scorerIdx],
-        goals: topScorerGoals,
-      },
-      bestGK: {
-        name: "Piotr Lis",
-        team: selected[gkIdx],
-        cleanSheets: gkCleanSheets,
-      },
-    };
-  });
-}
-
-/* =========================================
    UI: małe helpery (logo, linki, 3D)
    ========================================= */
-
-function SeasonNavigation({
-  currentSeason,
-  availableSeasons,
-  onSeasonChange,
-  darkMode,
-  minSeason,
-}) {
-  const currentIndex = availableSeasons.indexOf(currentSeason);
-  // Oblicz pierwszy dostępny indeks (uwzględniając minSeason)
-  const firstIndex = minSeason ? availableSeasons.findIndex(y => y >= minSeason) : 0;
-  const lastIndex = availableSeasons.length - 1;
-
-  const canGoPrev = currentIndex > firstIndex;
-  const canGoNext = currentIndex < lastIndex;
-  const canJumpFirst = canGoPrev;
-  const canJumpLast = canGoNext;
-
-  const btnClass = (enabled) => classNames(
-    "w-7 h-7 sm:w-8 sm:h-8 rounded-lg border flex items-center justify-center e3d-btn transition-colors shrink-0",
-    enabled
-      ? darkMode
-        ? "bg-white/5 border-white/10 hover:bg-white/15 hover:border-white/20"
-        : "bg-black/5 border-black/10 hover:bg-black/10 hover:border-black/20"
-      : "opacity-30 cursor-not-allowed"
-  );
-
-  return (
-    <div className="flex items-center gap-1 text-xs sm:text-sm max-w-full overflow-x-auto pb-1">
-      <button
-        onClick={() => canJumpFirst && onSeasonChange(availableSeasons[firstIndex])}
-        disabled={!canJumpFirst}
-        className={btnClass(canJumpFirst)}
-        style={{ minWidth: 28, minHeight: 28 }}
-        title={canJumpFirst ? `Pierwszy sezon (${availableSeasons[firstIndex]})` : ""}
-      >
-        <ChevronsLeft size={14} strokeWidth={2.5} />
-      </button>
-      <button
-        onClick={() => canGoPrev && onSeasonChange(availableSeasons[currentIndex - 1])}
-        disabled={!canGoPrev}
-        className={btnClass(canGoPrev)}
-        style={{ minWidth: 28, minHeight: 28 }}
-        title={canGoPrev ? `Poprzedni sezon (${availableSeasons[currentIndex - 1]})` : "Brak starszych sezonów"}
-      >
-        <ChevronLeft size={14} strokeWidth={2.5} />
-      </button>
-
-      <div
-        className={classNames(
-          "px-3 sm:px-4 py-1 rounded-lg border text-xs sm:text-sm font-bold min-w-[58px] sm:min-w-[60px] text-center shrink-0",
-          darkMode
-            ? "bg-white/5 border-white/10 text-gray-200"
-            : "bg-black/5 border-black/10 text-gray-700"
-        )}
-      >
-        {currentSeason}
-      </div>
-
-      <button
-        onClick={() => canGoNext && onSeasonChange(availableSeasons[currentIndex + 1])}
-        disabled={!canGoNext}
-        className={btnClass(canGoNext)}
-        style={{ minWidth: 28, minHeight: 28 }}
-        title={canGoNext ? `Następny sezon (${availableSeasons[currentIndex + 1]})` : "To jest aktualny sezon"}
-      >
-        <ChevronRight size={14} strokeWidth={2.5} />
-      </button>
-      <button
-        onClick={() => canJumpLast && onSeasonChange(availableSeasons[lastIndex])}
-        disabled={!canJumpLast}
-        className={btnClass(canJumpLast)}
-        style={{ minWidth: 28, minHeight: 28 }}
-        title={canJumpLast ? `Najnowszy sezon (${availableSeasons[lastIndex]})` : ""}
-      >
-        <ChevronsRight size={14} strokeWidth={2.5} />
-      </button>
-    </div>
-  );
-}
 
 function classNames(...xs) {
   return xs.filter(Boolean).join(" ");
@@ -2360,9 +2014,17 @@ function TeamLogo({
   src,
   framed = false,
   imgScale = 0.96,
+  decorative = false,
 }) {
+  const LogoElement = decorative ? 'span' : 'button';
   const [imgFailed, setImgFailed] = useState(false);
   const resolvedSrc = resolvePreferredTeamLogo(team, src || activeTeamLogoRegistry[team]);
+  const [failedThumbnail, setFailedThumbnail] = useState(null);
+  const useThumbnail = process.env.NODE_ENV === 'production' && size <= 96
+    && resolvedSrc && resolvedSrc.endsWith('.png') && resolvedSrc === getLocalTeamLogo(team)
+    && failedThumbnail !== resolvedSrc;
+  const publicRoot = process.env.PUBLIC_URL || '';
+  const imageSrc = useThumbnail ? publicRoot + '/thumbs' + resolvedSrc.slice(publicRoot.length) : resolvedSrc;
   const logoFilter = [
     darkMode
       ? "drop-shadow(0 0 1.5px rgba(255,255,255,0.98)) drop-shadow(0 0 4px rgba(255,255,255,0.55))"
@@ -2377,8 +2039,8 @@ function TeamLogo({
   }, [resolvedSrc, team]);
 
   return (
-    <button
-      onClick={onClick}
+    <LogoElement
+      onClick={decorative ? undefined : onClick}
       className={classNames(
         "relative grid place-items-center hover:scale-[1.02] active:scale-[0.98]",
         framed
@@ -2399,7 +2061,7 @@ function TeamLogo({
     >
       {resolvedSrc && !imgFailed ? (
         <img
-          src={encodeURI(resolvedSrc)}
+          src={encodeURI(imageSrc)}
           alt={team}
           className="object-contain e3d-logo"
           loading="lazy"
@@ -2409,7 +2071,7 @@ function TeamLogo({
             height: `${imgScale * 100}%`,
             filter: logoFilter || undefined,
           }}
-          onError={() => setImgFailed(true)}
+          onError={() => useThumbnail ? setFailedThumbnail(resolvedSrc) : setImgFailed(true)}
         />
       ) : (
         <svg
@@ -2427,7 +2089,7 @@ function TeamLogo({
           <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>
         </svg>
       )}
-    </button>
+    </LogoElement>
   );
 }
 
@@ -2913,8 +2575,8 @@ function fixtureDashboardMetaLine(fixture, roundLabel, leagueLabel = "") {
   return parts.filter(Boolean).join(" • ");
 }
 
-function localDateKey(date = new Date()) {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+function localDateKey(date = simulationNow()) {
+  return warsawClock(date).date;
 }
 
 function timeToMinutes(time, fallback = 24 * 60) {
@@ -2926,7 +2588,7 @@ function timeToMinutes(time, fallback = 24 * 60) {
   return hours * 60 + minutes;
 }
 
-function isFixtureUpcomingFromNow(fixture, now = new Date()) {
+export function isFixtureUpcomingFromNow(fixture, now = simulationNow()) {
   const date = fixture?.date || fixture?.scheduleDate;
   if (!date) return true;
 
@@ -2936,7 +2598,7 @@ function isFixtureUpcomingFromNow(fixture, now = new Date()) {
 
   const time = fixture?.time || fixture?.scheduleTime;
   if (!time) return true;
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const nowMinutes = timeToMinutes(warsawClock(now).time);
   return timeToMinutes(time, nowMinutes) >= nowMinutes;
 }
 
@@ -3349,11 +3011,12 @@ function VideoIcon({
 /* =========================================
    INFO PAGE - Informacje o lidze
    ========================================= */
-function InfoPage({ darkMode, activeTab = "about", setActiveTab, sponsors = [], openSponsor }) {
+function InfoPage({ darkMode, activeTab = "about", setActiveTab, sponsors = [], openSponsor, onShowWhatsNew }) {
   return (
     <Card darkMode={darkMode} className="p-0">
       <div className="mx-auto w-full max-w-5xl px-5 py-6 md:px-8 md:py-8">
         {activeTab === "about" && <AboutPage darkMode={darkMode} />}
+        {activeTab === "whatsNew" && <WhatsNewPage darkMode={darkMode} onShow={onShowWhatsNew} />}
         {activeTab === "regulations" && <RegulationsPage darkMode={darkMode} />}
         {activeTab === "sponsors" && (
           <SponsorsPage darkMode={darkMode} sponsors={sponsors} openSponsor={openSponsor} />
@@ -3499,8 +3162,7 @@ function AboutPage({ darkMode }) {
               )}
             >
               Wpisane do Krajowego Rejestru Sądowego prowadzonego przez Sąd
-              Rejonowy w Warszawie, XXI Wydział Gospodarczy pod numerem KRS
-              000022287
+              Rejonowy w Warszawie, XXI Wydział Gospodarczy pod numerem KRS {MLPN_KRS}
             </p>
             <p
               className={classNames(
@@ -4040,7 +3702,7 @@ function RodoPage({ darkMode }) {
           >
             Administratorem Twoich danych osobowych jest{" "}
             <strong>Stowarzyszenie Liga Miejska</strong> z siedzibą w Sulejówku
-            (05-070), ul. Reymonta 1, KRS 000022287.
+            (05-070), ul. Reymonta 1, KRS {MLPN_KRS}.
           </p>
           <p
             className={classNames(
@@ -4728,6 +4390,9 @@ function AppLoadingScreen({ darkMode, sponsor }) {
    ========================================= */
 export default function App() {
   const { user, hasAdminAccess, signOut } = useAuth();
+  const isReviewPreview = process.env.REACT_APP_REVIEW_PREVIEW === 'true';
+  const [memberAccountOpen, setMemberAccountOpen] = useState(false);
+  const openMemberAccount = React.useCallback(() => setMemberAccountOpen(true), []);
   const isApplyingRouteRef = useRef(false);
   const routeReadyRef = useRef(false);
   const historyIndexRef = useRef(0);
@@ -4737,6 +4402,7 @@ export default function App() {
   });
   const [activeContext, setActiveContext] = useState("home"); // home | 1st | 2nd | 3rd | tournaments | info | admin
   const [activeSection, setActiveSection] = useState("home"); // home/news/archive/polls/free | table/calendar/teams/players
+  const [tournamentSideNavigation, setTournamentSideNavigation] = useState({ title: 'Turnieje', items: [] });
   const [statsInitialTab, setStatsInitialTab] = useState("scorers");
   const prevContextRef = useRef(activeContext);
   const calendarRoundAutoRef = useRef(false);
@@ -4753,6 +4419,7 @@ export default function App() {
     refreshError: dataRefreshError,
     availableSeasons,
     currentSeason,
+    loadedSeason,
     setCurrentSeason,
     seasonStatus,
     currentRound,
@@ -4769,7 +4436,6 @@ export default function App() {
     news,
     polls,
     freeAgents,
-    tournaments,
     sponsors,
     typerConfig,
     seasonSummary,
@@ -4777,6 +4443,7 @@ export default function App() {
     defaultSeason,
     refreshData,
   } = useMLPNData();
+  const pollVotes = usePollVotes(polls, openMemberAccount);
 
   // Odśwież dane po wyjściu z panelu admina
   useEffect(() => {
@@ -4847,21 +4514,21 @@ export default function App() {
   const [matchViewMode, setMatchViewMode] = useState("inline");
 
   useEffect(() => {
-    const isPreview = ((activeContext === "home" && activeSection === BOOK_PREVIEW_SECTION) || activeContext === TOURNAMENT_PREVIEW_CONTEXT) &&
-      !selectedTeam && !selectedMatchId && !selectedPlayerId && !selectedSponsorId;
-    syncBookPreviewMetadata(isPreview);
-    syncTournamentPreviewManifest(isPreview && activeContext === TOURNAMENT_PREVIEW_CONTEXT);
-    return () => { syncBookPreviewMetadata(false); syncTournamentPreviewManifest(false); };
-  }, [activeContext, activeSection, selectedTeam, selectedMatchId, selectedPlayerId, selectedSponsorId]);
+    const isDetail = selectedTeam || (selectedMatchId && matchViewMode === "page") || selectedPlayerId || selectedSponsorId;
+    const isHidden = (activeContext === "home" && activeSection === BOOK_PREVIEW_SECTION) || activeContext === TOURNAMENT_PREVIEW_CONTEXT;
+    syncBookPreviewMetadata(isReviewPreview || (isHidden && !isDetail));
+    syncTournamentManifest(isDetail ? null : activeContext);
+    return () => { syncBookPreviewMetadata(false); syncTournamentManifest(null); };
+  }, [activeContext, activeSection, isReviewPreview, selectedTeam, selectedMatchId, matchViewMode, selectedPlayerId, selectedSponsorId]);
 
   // Historia nawigacji - stos poprzednich widoków
   const [navigationHistory, setNavigationHistory] = useState([]);
 
   // Mobile menu
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [mobileMenuExpandedContext, setMobileMenuExpandedContext] = useState("home");
   const [newsBarExpanded, setNewsBarExpanded] = useState(false);
   const mobileMenuPanelRef = useRef(null);
+  const mobileMenuTriggerRef = useRef(null);
   const [galleryOverlay, setGalleryOverlay] = useState({
     open: false,
     loading: false,
@@ -4981,10 +4648,40 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (mobileMenuOpen) {
-      setMobileMenuExpandedContext(activeContext);
-    }
-  }, [activeContext, mobileMenuOpen]);
+    if (!mobileMenuOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const panel = mobileMenuPanelRef.current;
+    panel?.querySelector("button")?.focus();
+    const handleKey = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMobileMenuOpen(false);
+      }
+      if (event.key !== "Tab" || !panel) return;
+      const focusable = [...panel.querySelectorAll('a[href], button:not([disabled]), [tabindex="0"]')]
+        .filter((element) => element.getClientRects().length);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!panel.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first?.focus();
+      }
+    };
+    const handleResize = () => { if (window.innerWidth >= 1100) setMobileMenuOpen(false); };
+    window.addEventListener("keydown", handleKey);
+    window.addEventListener("resize", handleResize);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKey);
+      window.removeEventListener("resize", handleResize);
+      mobileMenuTriggerRef.current?.focus();
+    };
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!galleryOverlay.open) return undefined;
@@ -5053,6 +4750,12 @@ export default function App() {
   }));
   const [initialSplashDone, setInitialSplashDone] = useState(false);
   const loadingScreenActive = !dataError && (!initialSplashDone || (dataLoading && !currentSeason));
+  const whatsNew = useWhatsNewAnnouncement({
+    enabled: routeReadyRef.current && !loadingScreenActive && !dataError &&
+      activeContext !== 'admin' && parseBrowserRoute().activeContext !== 'admin' && !isAuthCallbackRoute() &&
+      !memberAccountOpen && !mobileMenuOpen && !galleryOverlay.open && !selectedMatchId,
+    autoEnabled: !dataLoading && !(activeContext === 'info' && activeSection === 'whatsNew'),
+  });
 
   useEffect(() => {
     const livePool = publicSponsors.filter((sponsor) => sponsor?.name && (sponsor.logoUrl || sponsor.logo_url));
@@ -5198,6 +4901,11 @@ export default function App() {
   // menu
   const homeMenu = [
     {
+      id: "schedule",
+      label: "Harmonogram",
+      icon: <Calendar size={18} className="e3d-ico" />,
+    },
+    {
       id: "news",
       label: "Aktualności",
       icon: <FileText size={18} className="e3d-ico" />,
@@ -5264,6 +4972,11 @@ export default function App() {
 
   const infoMenu = [
     {
+      id: "whatsNew",
+      label: "Co nowego",
+      icon: <Megaphone size={18} className="e3d-ico" />,
+    },
+    {
       id: "about",
       label: "O nas",
       icon: <FileText size={18} className="e3d-ico" />,
@@ -5300,80 +5013,80 @@ export default function App() {
     },
   ];
 
+  const tournamentIcons = { home: Trophy, mecze: Calendar, grupy: Users, drabinka: Trophy, statystyki: BarChart3, druzyny: Users, organizator: Settings, archive: Archive };
+  const tournamentMenu = tournamentSideNavigation.items.map(item => {
+    const Icon = tournamentIcons[item.kind] || Calendar;
+    return { ...item, icon: <Icon size={18} className="e3d-ico" /> };
+  });
+  const isTournamentContext = isTournamentPage(activeContext);
+  const isBook = activeContext === "home" && isBookSection(activeSection);
+  const gamesMenu = [
+    { id: 'home', label: 'Gry MLPN', icon: <Gamepad2 size={18} /> },
+    { id: 'typer', label: 'Typer', icon: <Trophy size={18} /> },
+    { id: 'fantasy', label: 'Fantasy liga', icon: <Users size={18} /> },
+    { id: 'quiz', label: 'Quiz MLPN', icon: <BookOpen size={18} /> },
+  ];
   const menu =
-    activeContext === "home"
-      ? homeMenu
-      : activeContext === "tournaments" || activeContext === TOURNAMENT_PREVIEW_CONTEXT
+    activeContext === "games" ? gamesMenu : isBook
       ? []
+      : activeContext === "home"
+      ? homeMenu
+      : isTournamentContext
+      ? tournamentMenu
       : activeContext === "info"
       ? infoMenu
       : activeContext === "admin"
       ? []
       : leagueMenu;
 
-  const mobileContextMenus = {
-    home: [
-      {
-        id: "home",
-        label: "Główna",
-        icon: <Trophy size={18} className="e3d-ico" />,
-      },
-      ...homeMenu,
-    ],
-    tournaments: [
-      {
-        id: "home",
-        label: "Turnieje",
-        icon: <Trophy size={18} className="e3d-ico" />,
-      },
-    ],
-    "1st": leagueMenu,
-    "2nd": leagueMenu,
-    "3rd": leagueMenu,
-    info: infoMenu,
-  };
-
+  const has3rdLeague = currentLeagues.some((league) => league.id === "3rd");
+  const navigationItem = (id, label, context, section, icon) => ({
+    id, label, context, section, icon,
+    href: buildRouteUrl({ activeContext: context, activeSection: section, currentSeason }),
+    active: activeContext === context && activeSection === section,
+  });
+  const homeNavigation = navigationItem("home", "Strona główna", "home", "home", <Trophy size={18} />);
+  homeNavigation.active = activeContext === "home" && !isBook;
+  homeNavigation.children = homeMenu.map((item) => navigationItem(item.id, item.label, "home", item.id, item.icon));
+  const infoNavigation = navigationItem("info", "Info", "info", "about", <FileText size={18} />);
+  infoNavigation.active = activeContext === "info";
+  infoNavigation.children = infoMenu.map((item) => navigationItem(item.id, item.label, "info", item.id, item.icon));
+  const tournamentContext = isReviewPreview ? TOURNAMENT_PREVIEW_CONTEXT : TOURNAMENT_PUBLIC_CONTEXT;
+  const tournamentNavigation = navigationItem("tournaments", "Turnieje", tournamentContext, "home", <Calendar size={18} />);
+  tournamentNavigation.active = isTournamentContext;
+  tournamentNavigation.children = tournamentMenu.map(item => ({
+    ...navigationItem(item.id, item.label, isTournamentContext ? activeContext : tournamentContext, item.id, item.icon),
+    active: isTournamentContext && item.active,
+  }));
+  const bookNavigation = navigationItem("book", "Księga MLPN", "home", isReviewPreview ? BOOK_PREVIEW_SECTION : BOOK_PUBLIC_SECTION, <BookOpen size={18} />);
+  bookNavigation.active = isBook;
+  const gamesNavigation = navigationItem("games", "Gry MLPN", "games", "home", <Gamepad2 size={18} />);
+  gamesNavigation.active = activeContext === 'games';
+  gamesNavigation.children = gamesMenu.filter(item => item.id !== 'home')
+    .map(item => navigationItem(item.id, item.label, 'games', item.id, item.icon));
   const topLevelNavItems = [
+    homeNavigation,
+    tournamentNavigation,
     {
-      label: "Strona główna",
-      ctx: "home",
-      icon: <Trophy size={18} className="e3d-ico" />,
+      id: "leagues", label: "Ligi", icon: <Trophy size={18} />,
+      active: Boolean(LEAGUE_CONTEXT_TO_SLUG[activeContext]),
+      children: [
+        { id: "1st", label: "I Liga", numeral: "I" },
+        { id: "2nd", label: "II Liga", numeral: "II" },
+        { id: "3rd", label: "III Liga", numeral: "III" },
+      ].map((league) => ({
+        ...navigationItem(league.id, league.label, league.id, "home", <RomanLeagueIcon value={league.numeral} size={18} />),
+        active: activeContext === league.id,
+        disabled: league.id === "3rd" && !has3rdLeague,
+        disabledReason: "III Liga nie istniała w tym sezonie",
+        children: leagueMenu.filter((item) => item.id !== "home")
+          .map((item) => navigationItem(item.id, item.label, league.id, item.id, item.icon)),
+      })),
     },
-    {
-      label: "Turnieje",
-      ctx: "tournaments",
-      icon: <Calendar size={18} className="e3d-ico" />,
-    },
-    {
-      label: "I Liga",
-      ctx: "1st",
-      icon: <RomanLeagueIcon value="I" size={18} />,
-    },
-    {
-      label: "II Liga",
-      ctx: "2nd",
-      icon: <RomanLeagueIcon value="II" size={18} />,
-    },
-    {
-      label: "III Liga",
-      ctx: "3rd",
-      icon: <RomanLeagueIcon value="III" size={18} />,
-    },
-    {
-      label: "Info",
-      ctx: "info",
-      icon: <FileText size={18} className="e3d-ico" />,
-    },
+    infoNavigation,
+    bookNavigation,
+    gamesNavigation,
   ];
-
-  const mobileTopLevelNavItems = mobileMenuExpandedContext
-    ? [
-        ...topLevelNavItems.filter((item) => item.ctx === mobileMenuExpandedContext),
-        ...topLevelNavItems.filter((item) => item.ctx !== mobileMenuExpandedContext),
-      ]
-    : topLevelNavItems;
-
-  const has3rdLeague = currentLeagues.some((l) => l.id === "3rd");
 
   const navigateToContext = (context, sectionOverride = null, closeMobileMenu = false) => {
     const nextContext = normalizeContext(context);
@@ -5446,44 +5159,13 @@ export default function App() {
     }
   };
 
-  const scrollMobileMenuContextIntoView = React.useCallback((context, behavior = "smooth") => {
-    if (!context) return;
-
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        const panel = mobileMenuPanelRef.current;
-        if (!panel) return;
-
-        const target = panel.querySelector(`[data-mobile-menu-context="${context}"]`);
-        if (!target) return;
-
-        const prefersReducedMotion =
-          window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-        const targetTop = Math.max(0, target.offsetTop - 10);
-
-        panel.scrollTo({
-          top: targetTop,
-          behavior: prefersReducedMotion ? "auto" : behavior,
-        });
-      });
-    });
-  }, []);
-
-  const toggleMobileMenuContext = (context) => {
-    const nextContext = mobileMenuExpandedContext === context ? null : context;
-    setMobileMenuExpandedContext(nextContext);
-    if (nextContext) {
-      scrollMobileMenuContextIntoView(nextContext);
-    }
+  const handleMainNavigation = (item, event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (item.disabled) return;
+    navigateToSection(item.context, item.section, true);
+    window.scrollTo({ top: 0, behavior: "auto" });
   };
-
-  useEffect(() => {
-    if (!mobileMenuOpen || !mobileMenuExpandedContext) return undefined;
-    const timer = window.setTimeout(() => {
-      scrollMobileMenuContextIntoView(mobileMenuExpandedContext, "auto");
-    }, 80);
-    return () => window.clearTimeout(timer);
-  }, [mobileMenuOpen, mobileMenuExpandedContext, scrollMobileMenuContextIntoView]);
 
   // Funkcja zapisująca aktualny stan do historii przed zmianą
   const saveToHistory = () => {
@@ -5789,6 +5471,11 @@ export default function App() {
         <PlayerProfile
           darkMode={darkMode}
           playerId={selectedPlayerId}
+          currentSeason={currentSeason}
+          openMatch={(matchId, season) => {
+            openMatchPage(matchId);
+            setCurrentSeason(season);
+          }}
           openTeam={openTeam}
           onBack={goBack}
         />
@@ -5809,6 +5496,7 @@ export default function App() {
               darkMode={darkMode}
               match={played}
               openTeam={openTeam}
+              openPlayer={openPlayer}
               goToLeague={goToLeague}
               openGallery={openMatchGallery}
             />
@@ -5884,6 +5572,7 @@ export default function App() {
           stats={stats}
           playersByTeam={playersByTeam}
           currentSeason={currentSeason}
+          goToLeague={goToLeague}
         />
       );
     }
@@ -5892,6 +5581,7 @@ export default function App() {
 
     // admin context
     if (activeContext === "admin") {
+      if (process.env.REACT_APP_REVIEW_PREVIEW === "true") return <Card darkMode={darkMode}><h1 className="text-2xl font-bold">Wersja do oceny</h1><p className="my-4">Panel administracyjny jest wyłączony w tym podglądzie. Gry możesz testować bez konta.</p><a href={withAppBasePath("/gry")} className="font-bold underline">Przejdź do gier MLPN</a></Card>;
       return (
         <AdminPanel
           darkMode={darkMode}
@@ -5902,24 +5592,25 @@ export default function App() {
       );
     }
 
-    if (activeContext === TOURNAMENT_PREVIEW_CONTEXT) {
+    if (isTournamentContext) {
       return (
         <React.Suspense fallback={<div className="p-6" role="status">Ładowanie turniejów…</div>}>
           <TournamentCenter darkMode={darkMode} route={activeSection}
-            onNavigate={(section) => navigateToSection(TOURNAMENT_PREVIEW_CONTEXT, section)}
-            basePath={TOURNAMENT_PREVIEW_BASE} />
+            onNavigate={(section) => navigateToSection(activeContext, section)}
+            externalNavigation onNavigationChange={setTournamentSideNavigation}
+            basePath={tournamentBasePath(activeContext)} />
         </React.Suspense>
       );
     }
 
-    // tournaments context
-    if (activeContext === "tournaments") {
+    if (activeContext === "games") {
       return (
-        <TournamentsPage
-          darkMode={darkMode}
-          tournaments={tournaments}
-          openTeam={openTeam}
-        />
+        <React.Suspense fallback={<div className="p-6" role="status">Ładowanie gier MLPN…</div>}>
+          <GamesPage darkMode={darkMode} route={activeSection} season={currentSeason} onOpenAccount={openMemberAccount}
+            matches={rawMatches} fixtures={rawFixtures}
+            dataReady={!dataLoading && loadedSeason === currentSeason}
+            onNavigate={section => navigateToSection('games', section)} />
+        </React.Suspense>
       );
     }
 
@@ -5932,6 +5623,7 @@ export default function App() {
           setActiveTab={setActiveSection}
           sponsors={publicSponsors}
           openSponsor={openSponsor}
+          onShowWhatsNew={whatsNew.show}
         />
       );
     }
@@ -5950,9 +5642,22 @@ export default function App() {
             />
           );
         case "polls":
-          return <PollsPage darkMode={darkMode} polls={polls} />;
+          return <PollsPage darkMode={darkMode} polls={polls} pollVotes={pollVotes} />;
+        case "schedule":
+          return dataLoading ? <Card darkMode={darkMode}><div role="status">Ładowanie spotkań…</div></Card> : (
+            <MatchSchedulePage key={currentSeason} fixtures={Object.values(matchMetaById)} season={currentSeason} darkMode={darkMode}
+              onOpenTeam={openTeam}
+              getTeamLogo={team => activeTeamLogoRegistry[team]}
+              matchHref={fixture => buildRouteUrl({ activeContext: "home", activeSection: "schedule", selectedMatchId: fixture.id, matchViewMode: "page", currentSeason })}
+              teamHref={team => buildRouteUrl({ activeContext: "home", activeSection: "schedule", selectedTeam: team, currentSeason })}
+              renderMatchDetails={(fixture, onClose) => <TimelineMatchDetails fixture={fixture} onClose={onClose} darkMode={darkMode}
+                matches={matches} stats={stats} playersByTeam={playersByTeam} openTeam={openTeam}
+                openPlayer={openPlayer} goToLeague={goToLeague} openGallery={openMatchGallery} />}
+            />
+          );
         case "archive":
           return <HomeArchivePage darkMode={darkMode} />;
+        case BOOK_PUBLIC_SECTION:
         case BOOK_PREVIEW_SECTION:
           return (
             <React.Suspense fallback={<div className="p-6" role="status">Ładowanie Księgi MLPN…</div>}>
@@ -6000,7 +5705,7 @@ export default function App() {
                   matches={matches}
                   stats={stats}
                   news={news}
-                  polls={polls}
+                  polls={polls} pollVotes={pollVotes}
                   sponsors={publicSponsors}
                   typerMatches={typerMatches}
                   openTeam={openTeam}
@@ -6218,6 +5923,7 @@ export default function App() {
       translate="no"
       className={classNames(
         "min-h-screen flex flex-col mlpn-shell notranslate",
+        activeContext !== "admin" && "mlpn-shell--sidebar mlpn-remaster",
         darkMode
           ? "mlpn-dark bg-[#0a0e1a] text-white"
           : "mlpn-light bg-gray-50 text-gray-900"
@@ -6239,12 +5945,14 @@ export default function App() {
           type="button"
           onClick={() => setMobileMenuOpen((v) => !v)}
           className={classNames(
-            "md:hidden w-11 h-11 shrink-0 inline-flex items-center justify-center leading-none rounded-2xl e3d-btn",
+            "mlpn-nav-mobile-trigger w-11 h-11 shrink-0 inline-flex items-center justify-center leading-none rounded-2xl e3d-btn",
             darkMode
               ? "bg-gray-800 text-white"
               : "bg-white/10 border border-white/10 text-white hover:bg-white/15"
           )}
-          aria-label="Toggle menu"
+          aria-label="Otwórz menu"
+          aria-controls="mlpn-main-menu-drawer"
+          ref={mobileMenuTriggerRef}
           aria-expanded={mobileMenuOpen}
         >
           {mobileMenuOpen ? (
@@ -6257,7 +5965,7 @@ export default function App() {
         {/* Logo MLPN */}
         <button
           onClick={handleTopbarLogoClick}
-          className="flex items-center gap-2 md:gap-3 group"
+          className="mlpn-brand flex items-center gap-2 md:gap-3 group"
           aria-label="MLPN - przejdź do strony głównej"
         >
           <img
@@ -6267,13 +5975,13 @@ export default function App() {
           />
           <div className="text-left">
             <div className={classNames(
-              "text-sm md:text-base font-bold leading-tight group-hover:underline",
+              "mlpn-brand__name text-sm md:text-base font-bold leading-tight group-hover:underline",
               darkMode ? "text-white" : "text-white"
             )}>
               MLPN
             </div>
             <div className={classNames(
-              "text-[9px] md:text-[10px]",
+              "mlpn-brand__city text-[9px] md:text-[10px]",
               darkMode ? "text-gray-400" : "text-white/70"
             )}>
               SULEJÓWEK
@@ -6284,33 +5992,8 @@ export default function App() {
         {/* Desktop menu + Dark toggle */}
         <div className="flex items-center gap-2">
           {/* Menu główne - tylko desktop */}
-          <div className="hidden md:flex items-center gap-2">
-            {topLevelNavItems.map((b) => {
-              const isDisabled = b.ctx === "3rd" && !has3rdLeague;
-              return (
-                <button
-                  key={b.ctx}
-                  disabled={isDisabled}
-                  onClick={() => {
-                    if (isDisabled) return;
-                    navigateToContext(b.ctx);
-                  }}
-                  className={classNames(
-                    "px-3 py-2 text-sm rounded e3d-tab whitespace-nowrap",
-                    isDisabled
-                      ? (darkMode ? "text-gray-600 opacity-40 cursor-not-allowed" : "text-white/40 opacity-70 cursor-not-allowed")
-                      : activeContext === b.ctx
-                      ? "text-green-400 bg-green-500/10"
-                      : darkMode
-                      ? "text-gray-400 hover:text-white"
-                      : "text-white/85 hover:text-white hover:bg-white/5"
-                  )}
-                  title={isDisabled ? "III Liga nie istniała w tym sezonie" : b.label}
-                >
-                  {b.label}
-                </button>
-              );
-            })}
+          <div className="mlpn-nav-desktop-tools items-center gap-2">
+            <MainNavigation items={topLevelNavItems} onNavigate={handleMainNavigation} darkMode={darkMode} />
             {user && hasAdminAccess && (
               <button
                 onClick={() => {
@@ -6329,7 +6012,7 @@ export default function App() {
                 <Settings size={16} />
               </button>
             )}
-            {user ? (
+            {!isReviewPreview && (user ? (
               <button
                 onClick={handleUserSignOut}
                 className={classNames(
@@ -6355,12 +6038,15 @@ export default function App() {
                     ? "text-gray-500 hover:text-yellow-400"
                     : "text-white/70 hover:text-yellow-300 hover:bg-white/5"
                 )}
-                title="Zaloguj się"
+                title="Panel organizatora" aria-label="Panel organizatora"
               >
-                <LogIn size={16} />
+                <Settings size={16} />
               </button>
-            )}
+            ))}
           </div>
+
+          <MemberAccount darkMode={darkMode} open={memberAccountOpen} activeSeason={defaultSeason}
+            onOpen={openMemberAccount} onClose={() => setMemberAccountOpen(false)} />
 
           {/* Dark mode toggle */}
           <button
@@ -6398,12 +6084,7 @@ export default function App() {
       />
 
       {/* Mobile Menu Drawer */}
-      <div
-        className={classNames(
-          "mlpn-mobile-menu-layer md:hidden fixed inset-0 z-[10010] transition-[visibility] duration-200",
-          mobileMenuOpen ? "visible" : "invisible pointer-events-none"
-        )}
-      >
+      {mobileMenuOpen && <div className="mlpn-mobile-menu-layer mlpn-nav-drawer fixed inset-0 z-[10010]">
         <button
           type="button"
           aria-label="Zamknij menu"
@@ -6415,6 +6096,10 @@ export default function App() {
         />
         <div
           ref={mobileMenuPanelRef}
+          id="mlpn-main-menu-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu główne"
           className={classNames(
             "mlpn-mobile-menu-panel mlpn-navy-surface absolute left-3 right-3 top-[78px] bottom-3 overflow-y-auto rounded-[28px] border shadow-[0_24px_80px_rgba(0,0,0,0.45)] transition-all duration-200",
             mobileMenuOpen ? "translate-y-0 opacity-100" : "-translate-y-4 opacity-0",
@@ -6449,164 +6134,8 @@ export default function App() {
               </button>
             </div>
 
-            {/* Mobile main menu */}
-            <div
-              className="p-4 border-b"
-              style={{
-                borderColor: darkMode
-                  ? "rgba(255,255,255,0.1)"
-                  : "rgba(255,255,255,0.12)",
-              }}
-            >
-              <div className={classNames("font-bold mb-3", darkMode ? "text-white" : "text-white")}>Menu Główne</div>
-              <div className="space-y-2">
-                {mobileTopLevelNavItems.map((b) => {
-                  const isDisabled = b.ctx === "3rd" && !has3rdLeague;
-                  const submenu = mobileContextMenus[b.ctx] || [];
-                  const isExpanded = mobileMenuExpandedContext === b.ctx;
-                  const isActiveContext = activeContext === b.ctx;
-                  const activeSubsectionLabel =
-                    submenu.find((item) => item.id === activeSection)?.label ||
-                    (b.ctx === "info" ? "O nas" : "Główna");
-
-                  return (
-                    <div
-                      key={b.ctx}
-                      data-mobile-menu-context={b.ctx}
-                      className={classNames(
-                        "mlpn-mobile-menu-card rounded-[22px] border p-2 transition-colors",
-                        isExpanded ? "mlpn-mobile-menu-card--expanded shadow-[0_14px_34px_rgba(0,0,0,0.18)]" : "",
-                        isDisabled
-                          ? "border-white/5 bg-black/10 opacity-60"
-                          : isActiveContext
-                          ? "border-white/20 bg-white/[0.08]"
-                          : "border-white/10 bg-black/10"
-                      )}
-                    >
-                      <button
-                        type="button"
-                        disabled={isDisabled}
-                        onClick={() => {
-                          if (isDisabled) return;
-                          toggleMobileMenuContext(b.ctx);
-                        }}
-                        className={classNames(
-                          "w-full flex items-center gap-3 px-3 py-3 rounded-[18px] text-left transition-colors",
-                          isDisabled
-                            ? "cursor-not-allowed"
-                            : isExpanded
-                            ? "bg-white/[0.07]"
-                            : "hover:bg-white/[0.04]"
-                        )}
-                      >
-                        <span
-                          className={classNames(
-                            "w-10 h-10 shrink-0 rounded-2xl border flex items-center justify-center",
-                            isActiveContext
-                              ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-300"
-                              : "border-white/10 bg-white/5 text-white"
-                          )}
-                        >
-                          {b.icon}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block font-black text-white leading-tight">
-                            {b.label}
-                          </span>
-                          <span className="block mt-1 text-[11px] leading-tight text-white/65">
-                            {isActiveContext
-                              ? `Aktywna sekcja: ${activeSubsectionLabel}`
-                              : submenu.length > 1
-                              ? `${submenu.length} podzakładek`
-                              : "Otwórz sekcję"}
-                          </span>
-                        </span>
-                        <span
-                          className={classNames(
-                            "shrink-0 rounded-full px-2 py-1 text-[10px] font-black uppercase tracking-[0.12em]",
-                            isActiveContext
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-white/5 text-white/55"
-                          )}
-                        >
-                          {isActiveContext ? "Aktywna" : "Menu"}
-                        </span>
-                        <ChevronDown
-                          size={18}
-                          className={classNames(
-                            "shrink-0 transition-all duration-200",
-                            isExpanded ? "rotate-180 text-emerald-200" : "text-white/70"
-                          )}
-                        />
-                      </button>
-
-                      {isExpanded && !isDisabled && (
-                        <div className="mlpn-mobile-menu-submenu grid origin-top gap-2 px-3 pb-3 pt-2">
-                          {submenu.map((item) => (
-                            (() => {
-                              const isActiveSubsection =
-                                activeContext === b.ctx && activeSection === item.id;
-                              return (
-                            <button
-                              key={`${b.ctx}-${item.id}`}
-                              type="button"
-                              onClick={() => navigateToSection(b.ctx, item.id, true)}
-                              className={classNames(
-                                "w-full flex items-center gap-3 rounded-[18px] border px-3 py-3 text-left transition-colors",
-                                isActiveSubsection
-                                  ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200"
-                                  : "border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]"
-                              )}
-                            >
-                              <span
-                                className={classNames(
-                                  "shrink-0",
-                                  isActiveSubsection ? "text-emerald-200" : "text-white"
-                                )}
-                              >
-                                {item.icon}
-                              </span>
-                              <span
-                                className={classNames(
-                                  "min-w-0 flex-1 font-bold leading-tight",
-                                  isActiveSubsection ? "text-emerald-100" : "text-white"
-                                )}
-                              >
-                                {item.label}
-                              </span>
-                              {isActiveSubsection ? (
-                                <span className="text-[10px] font-black uppercase tracking-[0.12em] text-emerald-100">
-                                  Teraz
-                                </span>
-                              ) : (
-                                <ChevronRight size={16} className="shrink-0 text-white/70" />
-                              )}
-                            </button>
-                              );
-                            })()
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="px-4 pt-4">
-              <div className="mt-4 rounded-[24px] border border-white/10 bg-black/10 px-4 py-3">
-                <div className="text-[11px] uppercase tracking-[0.16em] text-white/55 font-bold">
-                  Aktualnie
-                </div>
-                <div className="mt-2 text-base font-black text-white">
-                  {contextLabel(activeContext)}
-                </div>
-                <div className="mt-1 text-sm text-white/70">
-                  {activeContext === "admin"
-                    ? "Panel zarządzania"
-                    : mobileContextMenus[activeContext]?.find((item) => item.id === activeSection)?.label ||
-                      "Widok główny"}
-                </div>
-              </div>
+            <div className="p-4">
+              {mobileMenuOpen && <MobileNavigation items={topLevelNavItems} onNavigate={handleMainNavigation} darkMode={darkMode} />}
             </div>
             <div
               className="mt-auto px-4 pb-4 pt-4"
@@ -6645,7 +6174,10 @@ export default function App() {
                 </button>
               ) : (
                 <button
-                  onClick={() => navigateToContext("admin", "dashboard", true)}
+                  onClick={() => {
+                    if (isReviewPreview) { setMobileMenuOpen(false); openMemberAccount(); }
+                    else navigateToContext("admin", "dashboard", true);
+                  }}
                   className={classNames(
                     "w-full text-left px-3 py-3 rounded-xl flex items-center gap-2",
                     activeContext === "admin"
@@ -6654,34 +6186,40 @@ export default function App() {
                   )}
                 >
                   <LogIn size={14} />
-                  Zaloguj się
+                  {isReviewPreview ? 'Twoje konto' : 'Panel organizatora'}
                 </button>
               )}
             </div>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* LAYOUT */}
       <div className="flex flex-1 items-start pt-0 md:pt-[72px]">
         {/* SIDEBAR - ukryty w trybie admin */}
         {activeContext !== "admin" && <aside
           className={classNames(
-            "hidden md:flex md:flex-col md:fixed md:left-0 md:top-[72px] md:bottom-0 md:w-56 md:z-30 border-r mlpn-navy-surface",
+            "mlpn-sidebar hidden md:flex md:flex-col md:fixed md:left-0 md:top-[72px] md:bottom-0 md:w-56 md:z-30 border-r mlpn-navy-surface",
             darkMode
               ? "bg-[#0d1117] border-gray-800"
               : "bg-gradient-to-b from-[#10203e]/95 via-[#1b315c]/95 to-[#1f3f7a]/95 border-white/10"
           )}
         >
           {/* Menu - scrollowalna sekcja */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="mlpn-sidebar-menu min-h-0 flex-1 overflow-y-auto p-4">
+            {isTournamentContext && <div className="mb-4 px-3 text-xs font-bold leading-relaxed text-white/70">{tournamentSideNavigation.title}</div>}
             {menu.map((item) => (
-              <button
+              <a
                 key={item.id}
-                onClick={() => navigateToSection(activeContext, item.id)}
+                href={buildRouteUrl({ activeContext, activeSection: item.id, currentSeason })}
+                aria-current={(item.active ?? activeSection === item.id) ? 'page' : undefined}
+                onClick={event => {
+                  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault(); navigateToSection(activeContext, item.id);
+                }}
                 className={classNames(
                   "w-full flex items-center gap-3 px-3 py-2 rounded mb-1 text-left e3d-item",
-                  activeSection === item.id
+                  (item.active ?? activeSection === item.id)
                     ? "bg-green-500/10 text-green-400"
                     : darkMode
                     ? "text-gray-400 hover:bg-white/5"
@@ -6690,18 +6228,18 @@ export default function App() {
               >
                 <span className="inline-flex w-5 shrink-0 items-center justify-center">{item.icon}</span>
                 <span className="min-w-0 flex-1 text-left leading-tight">{item.label}</span>
-              </button>
+              </a>
             ))}
           </div>
           
           {/* Sponsor tytularny - przyklejony do dołu */}
           <div className={classNames(
-            "px-4 pb-6 pt-4 border-t",
+            "mlpn-sidebar-branding px-4 pb-6 pt-4 border-t",
             darkMode ? "border-gray-800" : "border-white/10"
           )}>
-            <div className="space-y-3">
+            <div className="mlpn-sidebar-branding-content">
               <div className={classNames(
-                "text-[9px] font-bold tracking-wide uppercase text-center",
+                "mlpn-sidebar-branding-label text-[9px] font-bold tracking-wide uppercase text-center",
                 darkMode ? "text-gray-500" : "text-white/55"
               )}>
                 Sponsor tytularny
@@ -6715,14 +6253,14 @@ export default function App() {
                 <img
                   src={`${PU}/isola.png`}
                   alt="Isola Ristorante"
-                  className="w-full h-auto object-contain"
+                  className="mlpn-sidebar-isola w-full h-auto object-contain"
                 />
               </a>
               <div className="flex justify-center">
                 <img
-                  src={darkMode ? `${PU}/logo2big.webp` : `${PU}/logo1big.webp`}
+                  src={`${PU}/logo2big.webp`}
                   alt="MLPN"
-                  className="w-40 h-auto object-contain opacity-80"
+                  className="mlpn-sidebar-league w-40 h-auto object-contain opacity-80"
                 />
               </div>
             </div>
@@ -6731,6 +6269,17 @@ export default function App() {
 
         {/* CONTENT */}
         <main className="flex-1 w-full min-w-0 max-w-full overflow-x-hidden p-3 sm:p-4 md:p-6 md:ml-56 md:max-w-[1600px] mx-auto">
+          {activeContext !== "admin" && <MemberToolbar activeSeason={defaultSeason} viewedSeason={loadedSeason}
+            fixtures={fixtures} darkMode={darkMode} onOpenAccount={openMemberAccount}
+            onSearchSelect={result => {
+              setCurrentSeason(result.season);
+              if (result.leagueCode) setActiveContext(result.leagueCode);
+              if (result.type === 'player') openPlayer(result.id); else openTeam(result.name);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenTeam={team => { setCurrentSeason(defaultSeason); openTeam(team); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenMatch={id => { setCurrentSeason(defaultSeason); openMatchPage(id); }} />}
+          {activeContext === "home" && pollVotes.error && <p role="alert" className="mb-3 text-red-600">{pollVotes.error}</p>}
           {dataRefreshError && (
             <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
               <span>Nie udało się odświeżyć danych. Wyświetlamy ostatnio pobrane wyniki.</span>
@@ -6806,6 +6355,8 @@ export default function App() {
         }
       />
 
+      {whatsNew.open && <WhatsNewDialog darkMode={darkMode} onClose={whatsNew.close} />}
+
       {/* FOOTER */}
       <Footer
         darkMode={darkMode}
@@ -6860,12 +6411,12 @@ function Footer({ darkMode, setActiveContext, setActiveSection }) {
   return (
     <footer
       className={classNames(
-        "border-t mt-12",
+        "mlpn-footer border-t mt-12",
         darkMode ? "bg-[#0d1117] border-gray-800" : "bg-white border-gray-200"
       )}
     >
       <div className="max-w-7xl mx-auto px-6 py-12">
-        <div className="grid md:grid-cols-4 gap-8">
+        <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-8">
           {/* Quick Links */}
           <div>
             <h3 className="font-bold text-lg mb-4">Szybkie linki</h3>
@@ -7079,7 +6630,7 @@ function Footer({ darkMode, setActiveContext, setActiveSection }) {
             prawa zastrzeżone.
           </p>
           <p className="mt-2 text-xs">
-            KRS 000022287 | ul. Reymonta 1, 05-070 Sulejówek
+            KRS {MLPN_KRS} | ul. Reymonta 1, 05-070 Sulejówek
           </p>
         </div>
       </div>
@@ -7169,7 +6720,7 @@ function BackHeader({ darkMode, title, onBack }) {
   );
 }
 
-function LeagueHomePage({
+export function LeagueHomePage({
   darkMode,
   leagueId,
   leagueName,
@@ -7195,8 +6746,9 @@ function LeagueHomePage({
   totalRoundsByLeague,
   playedRoundsByLeague,
 }) {
-  const officialHonours = Number(currentSeason) === 2026 ? season2026Honours[leagueId] : null;
-  const isArchived = seasonStatus === 'completed' || Boolean(officialHonours);
+  const simulatedSeason = IS_SIMULATION && Number(currentSeason) >= Number(SIMULATION_DATE.slice(0, 4));
+  const officialHonours = Number(currentSeason) === 2026 && !simulatedSeason ? season2026Honours[leagueId] : null;
+  const isArchived = !simulatedSeason && (seasonStatus === 'completed' || Boolean(officialHonours));
   const isExcludedFromUpcoming = (status) =>
     status === "cancelled" || status === "unplayed" || status === "postponed" || status === "live";
   const leagueTotalRounds = totalRoundsByLeague?.[leagueId] || totalRounds;
@@ -7833,7 +7385,7 @@ function LeagueHomePage({
       )}
 
       {/* Karta mistrza gdy wszystkie mecze rozegrane i brak nadchodzącego */}
-      {!isArchived && !liveMatch && !upcomingMatch && leagueHasResults && leagueTotalRounds > 0 && leaguePlayedRounds >= leagueTotalRounds && table[0] && (
+      {!isArchived && !simulatedSeason && !liveMatch && !upcomingMatch && leagueHasResults && leagueTotalRounds > 0 && leaguePlayedRounds >= leagueTotalRounds && table[0] && (
         <div
           className={classNames(
             "relative overflow-hidden rounded-2xl border-2 p-8 text-center e3d-card",
@@ -10619,790 +10171,118 @@ function LiveMatchDetails({
   );
 }
 
-function sortMatchParticipantRows(rows) {
-  return (rows || [])
-    .slice()
-    .sort((a, b) => {
-      const numberA = a.number ?? Number.MAX_SAFE_INTEGER;
-      const numberB = b.number ?? Number.MAX_SAFE_INTEGER;
-      if (numberA !== numberB) return numberA - numberB;
-      return String(a.playerName || "").localeCompare(String(b.playerName || ""), "pl");
-    });
-}
-
-function buildMatchParticipants(match, lineups, events) {
-  const buckets = {
-    home: new Map(),
-    away: new Map(),
-  };
-
-  const resolveTeamKey = (teamName, teamId) => {
-    if (teamName && teamName === match.home) return "home";
-    if (teamName && teamName === match.away) return "away";
-    if (teamId && teamId === match.homeTeamId) return "home";
-    if (teamId && teamId === match.awayTeamId) return "away";
-    return null;
-  };
-
-  const ensurePlayer = (teamKey, playerData) => {
-    if (!teamKey || !playerData?.playerId) return null;
-    if (!buckets[teamKey].has(playerData.playerId)) {
-      buckets[teamKey].set(playerData.playerId, {
-        playerId: playerData.playerId,
-        playerName: playerData.playerName || "Bez nazwy",
-        pos: playerData.pos || "",
-        number: playerData.number ?? null,
-        goals: 0,
-        assists: 0,
-        yellows: 0,
-        reds: 0,
-      });
-    }
-
-    const current = buckets[teamKey].get(playerData.playerId);
-    if (!current.playerName && playerData.playerName) current.playerName = playerData.playerName;
-    if (!current.pos && playerData.pos) current.pos = playerData.pos;
-    if (current.number == null && playerData.number != null) current.number = playerData.number;
-    return current;
-  };
-
-  for (const lineup of lineups || []) {
-    const teamKey = resolveTeamKey(lineup.team, lineup.teamId);
-    ensurePlayer(teamKey, {
-      playerId: lineup.id,
-      playerName: lineup.name,
-      pos: lineup.pos,
-      number: lineup.number,
-    });
-  }
-
-  for (const event of events || []) {
-    const teamKey = resolveTeamKey(event.team, event.teamId);
-    const player = ensurePlayer(teamKey, {
-      playerId: event.playerId,
-      playerName: event.playerName,
-    });
-    if (!player) continue;
-
-    if (event.type === "GOAL" && !event.ownGoal) player.goals += 1;
-    if (event.type === "YELLOW") player.yellows += 1;
-    if (event.type === "RED") player.reds += 1;
-
-    if (event.type === "GOAL" && !event.ownGoal && event.assistId) {
-      const assistPlayer = ensurePlayer(teamKey, {
-        playerId: event.assistId,
-        playerName: event.assistName,
-      });
-      if (assistPlayer) assistPlayer.assists += 1;
-    }
-  }
-
-  return {
-    home: sortMatchParticipantRows(Array.from(buckets.home.values())),
-    away: sortMatchParticipantRows(Array.from(buckets.away.values())),
-  };
-}
-
-function MatchPlayerEventIcons({ player }) {
-  return (
-    <div className="flex items-center gap-1 flex-wrap justify-end sm:gap-1.5">
-      {player.goals > 0 && (
-        <span className="text-[11px] sm:text-sm">
-          ⚽{player.goals > 1 ? `×${player.goals}` : ""}
-        </span>
-      )}
-      {player.assists > 0 && (
-        <span className="text-[11px] sm:text-sm">
-          👟{player.assists > 1 ? `×${player.assists}` : ""}
-        </span>
-      )}
-      {player.yellows > 0 && (
-        <span className="text-[11px] sm:text-sm">
-          🟨{player.yellows > 1 ? `×${player.yellows}` : ""}
-        </span>
-      )}
-      {player.reds > 0 && (
-        <span className="text-[11px] sm:text-sm">
-          🟥{player.reds > 1 ? `×${player.reds}` : ""}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function abbreviatePlayerName(name) {
-  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
-  if (parts.length <= 1) return parts[0] || "";
-  const [firstName, ...surnameParts] = parts;
-  return `${firstName.charAt(0).toUpperCase()}. ${surnameParts.join(" ")}`;
-}
-
-function MatchDetailsInline({ darkMode, match, openTeam, openPlayer, openGallery }) {
-  const [details, setDetails] = useState({
-    events: match.events || [],
-    lineups: [...(match.homeLineup || []), ...(match.awayLineup || [])],
+// Resolve native links from the current route so archive seasons and league
+// context are preserved when opening a player in a new tab as well.
+function matchPlayerHref(playerId) {
+  const route = parseBrowserRoute();
+  return buildRouteUrl({
+    activeContext: route.activeContext,
+    activeSection: route.activeSection,
+    round: route.round,
+    currentSeason: route.season,
+    selectedPlayerId: playerId,
   });
-  const [detailsLoading, setDetailsLoading] = useState(true);
+}
+
+function MatchDetailsInline({ darkMode, match, openTeam, openPlayer, openGallery, showMetadata = true }) {
+  const [details, setDetails] = useState({ matchId: null, events: [], lineups: [], error: false });
 
   useEffect(() => {
     let cancelled = false;
-    fetchMatchDetails(match.id).then(details => {
-      if (!cancelled) {
-        setDetails({
-          events: details.events || [],
-          lineups: details.lineups || [],
-        });
-        setDetailsLoading(false);
-      }
+    fetchMatchDetails(match.id).then(result => {
+      if (!cancelled) setDetails({
+        matchId: match.id,
+        events: result.events || [],
+        lineups: result.lineups || [],
+        error: false,
+      });
     }).catch(() => {
-      if (!cancelled) setDetailsLoading(false);
+      if (!cancelled) setDetails({ matchId: match.id, events: [], lineups: [], error: true });
     });
     return () => { cancelled = true; };
   }, [match.id]);
 
-  const leagueName =
-    ({ "1st": "I Liga", "2nd": "II Liga", "3rd": "III Liga" }[match.league] || match.league);
+  const leagueName = ({ '1st': 'I Liga', '2nd': 'II Liga', '3rd': 'III Liga' }[match.league] || match.league);
   const participants = useMemo(
     () => buildMatchParticipants(match, details.lineups, details.events),
     [match, details]
   );
 
-  const SectionTitle = ({ children }) => (
-    <div
-      className={classNames(
-        "mb-2 truncate text-sm font-extrabold",
-        darkMode ? "text-white" : "text-gray-900"
-      )}
-      title={typeof children === "string" ? children : undefined}
-    >
-      {children}
-    </div>
-  );
-
-  const Empty = ({ children }) => (
-    <div
-      className={classNames(
-        "text-xs",
-        darkMode ? "text-gray-400" : "text-gray-600"
-      )}
-    >
-      {children}
-    </div>
-  );
-
-  if (detailsLoading) {
-    return (
-      <Card darkMode={darkMode} className="mt-2">
-        <div className={classNames("text-sm text-center py-4", darkMode ? "text-gray-400" : "text-gray-500")}>
-          Ładowanie szczegółów meczu...
-        </div>
-      </Card>
-    );
+  const detailsError = details.matchId === match.id && details.error;
+  if (details.matchId !== match.id || detailsError) {
+    return <Card darkMode={darkMode} className="mt-2">
+      <div className={classNames('text-sm text-center py-4', darkMode ? 'text-gray-400' : 'text-gray-600')} role={detailsError ? 'alert' : 'status'}>
+        {detailsError ? 'Nie udało się wczytać szczegółów meczu. Odśwież stronę, aby spróbować ponownie.' : 'Ładowanie szczegółów meczu...'}
+      </div>
+    </Card>;
   }
 
-  return (
-    <Card darkMode={darkMode} className="mt-2">
-      <div
-        className={classNames(
-          "text-xs mb-3 pb-2 border-b",
-          darkMode
-            ? "text-gray-400 border-white/10"
-            : "text-gray-600 border-gray-200"
-        )}
-      >
-        <span className="font-semibold">{leagueName}</span>
-        <span> • </span>
-        <span className="font-semibold">Kolejka {match.round}</span>
-        <span> • </span>
-        <span className="font-semibold">
-          {match.date} {match.time}
-        </span>
-        <MediaIcons
-          darkMode={darkMode}
-          videoUrl={match.videoUrl}
-          galleryUrl={match.galleryUrl}
-          galleryCount={match.galleryCount}
-          onOpenGallery={
-            match.hasGallery ? () => openGallery?.(match) : undefined
-          }
-          className="ml-2"
-        />
+  return <Card darkMode={darkMode} className="mt-2">
+    {showMetadata && <div className={classNames('text-xs mb-3 pb-2 border-b', darkMode ? 'text-gray-400 border-white/10' : 'text-gray-600 border-gray-200')}>
+      <span className="font-semibold">{leagueName} • Kolejka {match.round} • {match.date} {match.time}</span>
+      <MediaIcons
+        darkMode={darkMode} videoUrl={match.videoUrl} galleryUrl={match.galleryUrl}
+        galleryCount={match.galleryCount}
+        onOpenGallery={match.hasGallery ? () => openGallery?.(match) : undefined}
+        className="ml-2"
+      />
+    </div>}
+    <MatchParticipants
+      participants={participants} homeName={displayTeamName(match.home)} awayName={displayTeamName(match.away)}
+      darkMode={darkMode} openPlayer={openPlayer} playerHref={matchPlayerHref}
+    />
+    {match.mvp && <div className={classNames('mt-3 pt-3 border-t flex flex-wrap items-center gap-2', darkMode ? 'border-white/10' : 'border-gray-200')}>
+      <div className={classNames('px-2 py-1 rounded-lg border font-black text-xs', darkMode ? 'bg-amber-500/20 border-amber-500/30 text-amber-200' : 'bg-amber-100 border-amber-300 text-amber-900')}>
+        ⭐ MVP
       </div>
-
-      <div className="grid grid-cols-2 gap-4 lg:gap-3">
-        {/* Lewa kolumna - drużyna gospodarzy */}
-        <div className="min-w-0">
-          <SectionTitle>{displayTeamName(match.home)}</SectionTitle>
-          {participants.home.length === 0 ? (
-            <Empty>Brak skladu meczu.</Empty>
-          ) : (
-            <div
-              className={classNames(
-                "divide-y",
-                darkMode ? "divide-white/10" : "divide-gray-200"
-              )}
-            >
-              {participants.home.map((player) => (
-                <div
-                  key={player.playerId}
-                  className={classNames(
-                    "flex min-w-0 items-center justify-between gap-1.5 py-2 sm:rounded-lg sm:border sm:p-2 sm:gap-2",
-                    darkMode ? "sm:border-white/10 sm:bg-black/10" : "sm:border-gray-200 sm:bg-gray-50"
-                  )}
-                >
-                  <button
-                    onClick={() => openPlayer && openPlayer(player.playerId)}
-                    className="min-w-0 flex-1 truncate text-left text-[11px] font-bold hover:underline sm:text-sm"
-                    title={player.playerName}
-                  >
-                    <span className="sm:hidden">
-                      {player.number != null ? `${player.number}. ` : ""}{abbreviatePlayerName(player.playerName)}
-                    </span>
-                    <span className="hidden sm:inline">
-                      {player.number != null ? `${player.number}. ` : ""}{player.playerName}
-                    </span>
-                  </button>
-                  <MatchPlayerEventIcons player={player} />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Prawa kolumna - drużyna gości */}
-        <div className="min-w-0">
-          <SectionTitle>{displayTeamName(match.away)}</SectionTitle>
-          {participants.away.length === 0 ? (
-            <Empty>Brak skladu meczu.</Empty>
-          ) : (
-            <div
-              className={classNames(
-                "divide-y",
-                darkMode ? "divide-white/10" : "divide-gray-200"
-              )}
-            >
-              {participants.away.map((player) => (
-                <div
-                  key={player.playerId}
-                  className={classNames(
-                    "flex min-w-0 items-center justify-between gap-1.5 py-2 sm:rounded-lg sm:border sm:p-2 sm:gap-2",
-                    darkMode ? "sm:border-white/10 sm:bg-black/10" : "sm:border-gray-200 sm:bg-gray-50"
-                  )}
-                >
-                  <button
-                    onClick={() => openPlayer && openPlayer(player.playerId)}
-                    className="min-w-0 flex-1 truncate text-left text-[11px] font-bold hover:underline sm:text-sm"
-                    title={player.playerName}
-                  >
-                    <span className="sm:hidden">
-                      {player.number != null ? `${player.number}. ` : ""}{abbreviatePlayerName(player.playerName)}
-                    </span>
-                    <span className="hidden sm:inline">
-                      {player.number != null ? `${player.number}. ` : ""}{player.playerName}
-                    </span>
-                  </button>
-                  <MatchPlayerEventIcons player={player} />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* MVP meczu - kompaktowa wersja */}
-      {match.mvp && (
-        <div className={classNames(
-          "mt-3 pt-3 border-t flex items-center gap-2",
-          darkMode ? "border-white/10" : "border-gray-200"
-        )}>
-          <div className={classNames(
-            "px-2 py-1 rounded-lg border font-black text-xs",
-            darkMode ? "bg-amber-500/20 border-amber-500/30 text-amber-200" : "bg-amber-100 border-amber-300 text-amber-900"
-          )}>
-            ⭐ MVP
-          </div>
-          {match.mvp.team && (
-            <TeamLogo
-              team={match.mvp.team}
-              darkMode={darkMode}
-              size={24}
-              onClick={() => openTeam(match.mvp.team)}
-            />
-          )}
-          <button
-            onClick={() => match.mvp.playerId && openPlayer && openPlayer(match.mvp.playerId)}
-            className="font-bold text-sm hover:underline"
-          >
-            {match.mvp.playerName}
-          </button>
-        </div>
-      )}
-    </Card>
-  );
+      {match.mvp.team && <TeamLogo team={match.mvp.team} darkMode={darkMode} size={24} onClick={() => openTeam(match.mvp.team)} />}
+      <PlayerProfileLink player={match.mvp} openPlayer={openPlayer} playerHref={matchPlayerHref} className="font-bold text-sm hover:underline">
+        {match.mvp.playerName}
+      </PlayerProfileLink>
+    </div>}
+  </Card>;
 }
 
-function MatchDetails({ darkMode, match, onBack, openTeam, goToLeague, openGallery }) {
-  const [details, setDetails] = useState({
-    events: match.events || [],
-    lineups: [...(match.homeLineup || []), ...(match.awayLineup || [])],
-  });
-  const [detailsLoading, setDetailsLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchMatchDetails(match.id).then(details => {
-      if (!cancelled) {
-        setDetails({
-          events: details.events || [],
-          lineups: details.lineups || [],
-        });
-        setDetailsLoading(false);
-      }
-    }).catch(() => {
-      if (!cancelled) setDetailsLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [match.id]);
-
-  const leagueName =
-    ({ "1st": "I Liga", "2nd": "II Liga", "3rd": "III Liga" }[match.league] || match.league);
-
-  const participants = useMemo(
-    () => buildMatchParticipants(match, details.lineups, details.events),
-    [match, details]
-  );
-
-  const goals = details.events.filter((e) => e.type === "GOAL");
-  const cards = details.events.filter(
-    (e) => e.type === "YELLOW" || e.type === "RED"
-  );
-
-  const isGoalForTeam = (event, teamName, teamId, opponentTeamId) => {
-    if (event.ownGoal) {
-      if (opponentTeamId && event.teamId === opponentTeamId) return true;
-      return event.team !== teamName && !(teamId && event.teamId === teamId);
-    }
-    return event.team === teamName || (teamId && event.teamId === teamId);
-  };
-
-  const goalsHome = goals.filter((g) => isGoalForTeam(g, match.home, match.homeTeamId, match.awayTeamId));
-  const goalsAway = goals.filter((g) => isGoalForTeam(g, match.away, match.awayTeamId, match.homeTeamId));
-
-  const cardsHome = cards.filter((c) => c.team === match.home);
-  const cardsAway = cards.filter((c) => c.team === match.away);
-
-  const Header = () => (
+function MatchDetails({ darkMode, match, onBack, openTeam, openPlayer, goToLeague, openGallery, scoreLabel }) {
+  const leagueName = ({ '1st': 'I Liga', '2nd': 'II Liga', '3rd': 'III Liga' }[match.league] || match.league);
+  return <div className="space-y-4">
+    {onBack && <BackHeader darkMode={darkMode} title="Szczegóły spotkania" onBack={onBack} />}
     <Card darkMode={darkMode}>
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <TeamLogo
-            team={match.home}
-            darkMode={darkMode}
-            size={56}
-            onClick={() => openTeam(match.home)}
-          />
-          <div className="font-extrabold text-lg">
-            <TeamLink
-              team={displayTeamName(match.home)}
-              onClick={() => openTeam(match.home)}
-              className="e3d-link"
-            />
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3">
+        <div className="flex min-w-0 flex-col items-center gap-2 sm:flex-row sm:justify-start">
+          <TeamLogo team={match.home} darkMode={darkMode} size={48} onClick={() => openTeam(match.home)} />
+          <div className="min-w-0 max-w-full break-words text-center font-extrabold text-sm sm:text-left sm:text-lg">
+            <TeamLink team={displayTeamName(match.home)} onClick={() => openTeam(match.home)} className="e3d-link" />
           </div>
         </div>
-
-        <div
-          className={classNames(
-            "px-5 py-2 rounded-2xl border font-black text-2xl e3d-pill",
-            darkMode
-              ? "bg-white/5 border-white/10"
-              : "bg-black/5 border-black/10"
-          )}
-        >
-          {formatTeamScore(match.homeGoals, match.awayGoals)}
+        <div className={classNames('px-3 py-2 sm:px-5 rounded-2xl border font-black text-xl sm:text-2xl whitespace-nowrap e3d-pill', darkMode ? 'bg-white/5 border-white/10' : 'bg-black/5 border-black/10')}>
+          {scoreLabel || formatTeamScore(match.homeGoals, match.awayGoals)}
         </div>
-
-        <div className="flex items-center gap-3">
-          <div className="font-extrabold text-lg text-right">
-            <TeamLink
-              team={displayTeamName(match.away)}
-              onClick={() => openTeam(match.away)}
-              className="e3d-link"
-            />
+        <div className="flex min-w-0 flex-col items-center gap-2 sm:flex-row-reverse sm:justify-start">
+          <TeamLogo team={match.away} darkMode={darkMode} size={48} onClick={() => openTeam(match.away)} />
+          <div className="min-w-0 max-w-full break-words text-center font-extrabold text-sm sm:text-right sm:text-lg">
+            <TeamLink team={displayTeamName(match.away)} onClick={() => openTeam(match.away)} className="e3d-link" />
           </div>
-          <TeamLogo
-            team={match.away}
-            darkMode={darkMode}
-            size={56}
-            onClick={() => openTeam(match.away)}
-          />
         </div>
       </div>
-
-      <div
-        className={classNames(
-          "mt-2 flex flex-wrap gap-2 text-xs",
-          darkMode ? "text-gray-400" : "text-gray-600"
-        )}
-      >
-        <span className="font-semibold">
-          <LeagueLink
-            leagueId={match.league}
-            leagueName={leagueName}
-            onClick={() => goToLeague && goToLeague(match.league)}
-          />
-        </span>
-        <span>•</span>
-        <span className="font-semibold">Kolejka {match.round}</span>
-        <span>•</span>
-        <span className="font-semibold">
-          {match.date} {match.time}
-        </span>
-
+      <div className={classNames('mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold', darkMode ? 'text-gray-400' : 'text-gray-600')}>
+        <LeagueLink leagueId={match.league} leagueName={leagueName} onClick={() => goToLeague?.(match.league)} />
+        <span>• Kolejka {match.round} • {match.date} {match.time}</span>
+        {match.referee && <span>• Sędzia: {match.referee}</span>}
         <MediaIcons
-          darkMode={darkMode}
-          videoUrl={match.videoUrl}
-          galleryUrl={match.galleryUrl}
+          darkMode={darkMode} videoUrl={match.videoUrl} galleryUrl={match.galleryUrl}
           galleryCount={match.galleryCount}
-          onOpenGallery={
-            match.hasGallery ? () => openGallery?.(match) : undefined
-          }
+          onOpenGallery={match.hasGallery ? () => openGallery?.(match) : undefined}
         />
       </div>
     </Card>
-  );
-
-  const SectionTitle = ({ children }) => (
-    <div
-      className={classNames(
-        "font-extrabold mb-2",
-        darkMode ? "text-white" : "text-gray-900"
-      )}
-    >
-      {children}
-    </div>
-  );
-
-  const Empty = ({ children }) => (
-    <div className={darkMode ? "text-gray-400" : "text-gray-600"}>
-      {children}
-    </div>
-  );
-
-  const GoalItem = ({ g }) => (
-    <div
-      className={classNames(
-        "p-2 rounded-xl border",
-        darkMode ? "border-white/10 bg-black/10" : "border-gray-200 bg-gray-50"
-      )}
-    >
-      <div className="font-bold">
-        {g.playerName}
-        {g.penalty && (
-          <span className={classNames(
-            "ml-2 text-xs px-1.5 py-0.5 rounded border font-black",
-            darkMode ? "bg-blue-500/20 border-blue-500/30 text-blue-200" : "bg-blue-100 border-blue-300 text-blue-900"
-          )}>
-            KARNY
-          </span>
-        )}
-      </div>
-      <div
-        className={classNames(
-          "text-xs",
-          darkMode ? "text-gray-400" : "text-gray-600"
-        )}
-      >
-        {g.ownGoal ? "Gol samobójczy" : g.penalty ? "Rzut karny" : (g.assistName ? `Asysta: ${g.assistName}` : "Brak asysty")}
-      </div>
-    </div>
-  );
-
-  const CardItem = ({ c }) => (
-    <div
-      className={classNames(
-        "p-2 rounded-xl border flex items-center justify-between gap-2",
-        darkMode ? "border-white/10 bg-black/10" : "border-gray-200 bg-gray-50"
-      )}
-    >
-      <div className="font-bold">{c.playerName}</div>
-      <div
-        className={classNames(
-          "text-xs font-black px-2 py-1 rounded-full border e3d-pill",
-          c.type === "RED"
-            ? "bg-rose-400/30 border-rose-500/30 text-rose-200"
-            : "bg-yellow-300/30 border-yellow-500/30 text-yellow-100"
-        )}
-      >
-        {c.type === "RED" ? "CZERW." : "ŻÓŁTA"}
-      </div>
-    </div>
-  );
-
-  if (detailsLoading) {
-    return (
-      <div className="space-y-4">
-        <Header />
-        <Card darkMode={darkMode}>
-          <div className={classNames("text-sm text-center py-6", darkMode ? "text-gray-400" : "text-gray-500")}>
-            Ładowanie szczegółów meczu...
-          </div>
-        </Card>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {onBack && (
-        <BackHeader
-          darkMode={darkMode}
-          title="Szczegóły spotkania"
-          onBack={onBack}
-        />
-      )}
-
-      <Card darkMode={darkMode}>
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <TeamLogo
-              team={match.home}
-              darkMode={darkMode}
-              size={56}
-              onClick={() => openTeam(match.home)}
-            />
-            <div className="font-extrabold text-lg">
-              <TeamLink
-                team={displayTeamName(match.home)}
-                onClick={() => openTeam(match.home)}
-                className="e3d-link"
-              />
-            </div>
-          </div>
-
-          <div
-            className={classNames(
-              "px-5 py-2 rounded-2xl border font-black text-2xl e3d-pill",
-              darkMode
-                ? "bg-white/5 border-white/10"
-                : "bg-black/5 border-black/10"
-            )}
-          >
-            {formatTeamScore(match.homeGoals, match.awayGoals)}
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="font-extrabold text-lg text-right">
-              <TeamLink
-                team={displayTeamName(match.away)}
-                onClick={() => openTeam(match.away)}
-                className="e3d-link"
-              />
-            </div>
-            <TeamLogo
-              team={match.away}
-              darkMode={darkMode}
-              size={56}
-              onClick={() => openTeam(match.away)}
-            />
-          </div>
-        </div>
-
-        <div
-          className={classNames(
-            "mt-2 flex flex-wrap gap-2 text-xs items-center",
-            darkMode ? "text-gray-400" : "text-gray-600"
-          )}
-        >
-          <span className="font-semibold">{leagueName}</span>
-          <span>•</span>
-          <span className="font-semibold">Kolejka {match.round}</span>
-          <span>•</span>
-          <span className="font-semibold">
-            {match.date} {match.time}
-          </span>
-          {match.referee && (
-            <>
-              <span>•</span>
-              <span className="font-semibold">Sędzia: {match.referee}</span>
-            </>
-          )}
-          <MediaIcons
-            darkMode={darkMode}
-            videoUrl={match.videoUrl}
-            galleryUrl={match.galleryUrl}
-            galleryCount={match.galleryCount}
-            onOpenGallery={
-              match.hasGallery ? () => openGallery?.(match) : undefined
-            }
-            className="ml-2"
-          />
-        </div>
-      </Card>
-
-      {/* Bramki i kartki w układzie lewa/prawa strona */}
-      <div className="grid lg:grid-cols-2 gap-3">
-        {/* Lewa kolumna - drużyna gospodarzy */}
-        <Card darkMode={darkMode}>
-          <SectionTitle>{displayTeamName(match.home)} – bramki</SectionTitle>
-          {goalsHome.length === 0 ? (
-            <Empty>Brak bramek.</Empty>
-          ) : (
-            <div className="space-y-2">
-              {goalsHome.map((g, idx) => (
-                <GoalItem key={idx} g={g} />
-              ))}
-            </div>
-          )}
-
-          <div className="mt-4">
-            <SectionTitle>{displayTeamName(match.home)} – kartki</SectionTitle>
-            {cardsHome.length === 0 ? (
-              <Empty>Brak kartek.</Empty>
-            ) : (
-              <div className="space-y-2">
-                {cardsHome.map((c, idx) => (
-                  <CardItem key={idx} c={c} />
-                ))}
-              </div>
-            )}
-          </div>
-        </Card>
-
-        {/* Prawa kolumna - drużyna gości */}
-        <Card darkMode={darkMode}>
-          <SectionTitle>{displayTeamName(match.away)} – bramki</SectionTitle>
-          {goalsAway.length === 0 ? (
-            <Empty>Brak bramek.</Empty>
-          ) : (
-            <div className="space-y-2">
-              {goalsAway.map((g, idx) => (
-                <GoalItem key={idx} g={g} />
-              ))}
-            </div>
-          )}
-
-          <div className="mt-4">
-            <SectionTitle>{displayTeamName(match.away)} – kartki</SectionTitle>
-            {cardsAway.length === 0 ? (
-              <Empty>Brak kartek.</Empty>
-            ) : (
-              <div className="space-y-2">
-                {cardsAway.map((c, idx) => (
-                  <CardItem key={idx} c={c} />
-                ))}
-              </div>
-            )}
-          </div>
-        </Card>
-      </div>
-
-      {/* MVP meczu */}
-      {match.mvp && (
-        <Card darkMode={darkMode}>
-          <div className="flex items-center gap-4">
-            <div className={classNames(
-              "px-3 py-1.5 rounded-xl border font-black text-xs",
-              darkMode ? "bg-amber-500/20 border-amber-500/30 text-amber-200" : "bg-amber-100 border-amber-300 text-amber-900"
-            )}>
-              ⭐ MVP MECZU
-            </div>
-            <div className="flex items-center gap-3">
-              {match.mvp.team && (
-                <TeamLogo
-                  team={match.mvp.team}
-                  darkMode={darkMode}
-                  size={40}
-                  onClick={() => openTeam(match.mvp.team)}
-                />
-              )}
-              <div>
-                <div className="font-extrabold text-lg">{match.mvp.playerName}</div>
-                {match.mvp.team && (
-                  <div className={classNames(
-                    "text-sm",
-                    darkMode ? "text-gray-400" : "text-gray-600"
-                  )}>
-                    <TeamLink
-                      team={displayTeamName(match.mvp.team)}
-                      onClick={() => openTeam(match.mvp.team)}
-                      className="e3d-link"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </Card>
-      )}
-
-      {/* Uczestnicy meczu */}
-      {(participants.home.length > 0 || participants.away.length > 0) && (
-        <div className="grid lg:grid-cols-2 gap-3">
-          {participants.home.length > 0 && (
-            <Card darkMode={darkMode}>
-              <SectionTitle>Uczestnicy – {displayTeamName(match.home)}</SectionTitle>
-              <div className="space-y-1.5">
-                {participants.home.map((player) => (
-                  <div
-                    key={player.playerId}
-                    className={classNames(
-                      "p-2 rounded-lg border flex items-center justify-between gap-3",
-                      darkMode ? "border-white/10 bg-black/10" : "border-gray-200 bg-gray-50"
-                    )}
-                  >
-                    <div>
-                      <div className="font-bold text-sm">
-                        {player.number != null ? `${player.number}. ` : ""}{player.playerName}
-                      </div>
-                      <div className={classNames(
-                        "text-xs",
-                        darkMode ? "text-gray-400" : "text-gray-600"
-                      )}>
-                        {player.pos || "Bez pozycji"}
-                      </div>
-                    </div>
-                    <MatchPlayerEventIcons player={player} />
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-
-          {participants.away.length > 0 && (
-            <Card darkMode={darkMode}>
-              <SectionTitle>Uczestnicy – {displayTeamName(match.away)}</SectionTitle>
-              <div className="space-y-1.5">
-                {participants.away.map((player) => (
-                  <div
-                    key={player.playerId}
-                    className={classNames(
-                      "p-2 rounded-lg border flex items-center justify-between gap-3",
-                      darkMode ? "border-white/10 bg-black/10" : "border-gray-200 bg-gray-50"
-                    )}
-                  >
-                    <div>
-                      <div className="font-bold text-sm">
-                        {player.number != null ? `${player.number}. ` : ""}{player.playerName}
-                      </div>
-                      <div className={classNames(
-                        "text-xs",
-                        darkMode ? "text-gray-400" : "text-gray-600"
-                      )}>
-                        {player.pos || "Bez pozycji"}
-                      </div>
-                    </div>
-                    <MatchPlayerEventIcons player={player} />
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-        </div>
-      )}
-    </div>
-  );
+    <MatchDetailsInline
+      darkMode={darkMode} match={match} openTeam={openTeam} openPlayer={openPlayer}
+      openGallery={openGallery} showMetadata={false}
+    />
+  </div>;
 }
-function TeamProfile({
+export function TeamProfile({
   darkMode,
   team,
   leagueId,
@@ -11417,6 +10297,7 @@ function TeamProfile({
   stats,
   playersByTeam,
   currentSeason,
+  goToLeague,
 }) {
   const leagueName = ({ "1st": "I Liga", "2nd": "II Liga", "3rd": "III Liga" }[leagueId] || leagueId);
 
@@ -11427,9 +10308,14 @@ function TeamProfile({
   const [rosterLoading, setRosterLoading] = useState(true);
   const [showFullSchedule, setShowFullSchedule] = useState(false);
   const [expandedMatchId, setExpandedMatchId] = useState(null);
+  const [matchPreviewId, setMatchPreviewId] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
+    setTeamData(null);
+    setRoster([]);
+    setHistory([]);
+    setRosterLoading(true);
     Promise.all([
       fetchTeamProfile(team),
       fetchTeamRoster(team, currentSeason),
@@ -11447,6 +10333,7 @@ function TeamProfile({
 
   useEffect(() => {
     setExpandedMatchId(null);
+    setMatchPreviewId(null);
   }, [team, currentSeason]);
 
   const positionNames = { BR: "BR", OBR: "OBR", POM: "POM", NAP: "NAP" };
@@ -11476,6 +10363,18 @@ function TeamProfile({
     [teamSchedule]
   );
   const nextMatchId = upcomingSchedule[0]?.id || null;
+  const previewMatch = teamSchedule.find(item => item.id === matchPreviewId);
+  const previewFixture = fixtures.find(item => item.id === matchPreviewId);
+  const previewMatchHref = item => withAppBasePath(`/mecz/${encodeURIComponent(item.id)}?sezon=${currentSeason}`);
+  const showMatchPreview = (event, matchId) => {
+    if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    setMatchPreviewId(matchId);
+  };
+  const navigateFromMatchPreview = (navigate, ...args) => {
+    setMatchPreviewId(null);
+    navigate?.(...args);
+  };
 
   const getSchedulePhase = (item) => {
     if (item.played) return "played";
@@ -11623,7 +10522,7 @@ function TeamProfile({
           <div className="flex-shrink-0">
             <div
               className={classNames(
-                "w-40 h-40 rounded-2xl border-2 flex items-center justify-center overflow-hidden e3d-card",
+                "w-40 h-40 rounded-2xl border-2 flex items-center justify-center e3d-card",
                 darkMode
                   ? "bg-white/5 border-white/10"
                   : "bg-gray-100 border-gray-300"
@@ -11843,14 +10742,16 @@ function TeamProfile({
 
         <Card darkMode={darkMode}>
           <button
+            type="button"
             onClick={() => setShowFullSchedule((prev) => !prev)}
+            aria-expanded={showFullSchedule}
             className="w-full text-left"
           >
             <div className="flex items-center justify-between gap-3 mb-3">
               <div>
                 <div className="font-extrabold">Terminarz</div>
                 <div className={classNames("text-xs mt-0.5", darkMode ? "text-gray-400" : "text-gray-600")}>
-                  5 ostatnich i 5 najbliższych spotkań. Kliknij, aby {showFullSchedule ? "zwinąć" : "otworzyć"} pełny terminarz sezonu.
+                  5 ostatnich i 5 najbliższych spotkań.
                 </div>
               </div>
               <div
@@ -11862,6 +10763,7 @@ function TeamProfile({
                 {showFullSchedule ? "Zwiń" : "Otwórz"}
               </div>
             </div>
+          </button>
 
             {teamSchedule.length === 0 ? (
               <div className={darkMode ? "text-gray-400" : "text-gray-600"}>
@@ -11883,10 +10785,14 @@ function TeamProfile({
                   ) : (
                     <div className="space-y-2">
                       {recentSchedule.map((item) => (
-                        <div
+                        <a
                           key={item.id}
+                          href={previewMatchHref(item)}
+                          aria-haspopup="dialog"
+                          aria-label={`Szczegóły meczu: ${displayTeamName(item.home)} — ${displayTeamName(item.away)}`}
+                          onClick={event => showMatchPreview(event, item.id)}
                           className={classNames(
-                            "grid grid-cols-[64px_minmax(0,1fr)_auto] gap-2 items-center rounded-lg border px-2 py-1.5 text-sm",
+                            "mlpn-team-match-preview-link grid w-full min-h-[44px] grid-cols-[64px_minmax(0,1fr)_auto] gap-2 items-center rounded-lg border px-2 py-1.5 text-sm text-left no-underline hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2",
                             schedulePhaseClasses(item, true)
                           )}
                         >
@@ -11895,7 +10801,7 @@ function TeamProfile({
                           </span>
                           <span className="font-bold truncate">{displayTeamName(item.opponent)}</span>
                           <span className="font-black tabular-nums">{formatTeamScore(item.homeGoals, item.awayGoals)}</span>
-                        </div>
+                        </a>
                       ))}
                     </div>
                   )}
@@ -11915,10 +10821,14 @@ function TeamProfile({
                   ) : (
                     <div className="space-y-2">
                       {upcomingSchedule.map((item) => (
-                        <div
+                        <a
                           key={item.id}
+                          href={previewMatchHref(item)}
+                          aria-haspopup="dialog"
+                          aria-label={`Szczegóły meczu: ${displayTeamName(item.home)} — ${displayTeamName(item.away)}`}
+                          onClick={event => showMatchPreview(event, item.id)}
                           className={classNames(
-                            "grid grid-cols-[74px_minmax(0,1fr)_auto] gap-2 items-center rounded-lg border px-2 py-1.5 text-sm",
+                            "mlpn-team-match-preview-link grid w-full min-h-[44px] grid-cols-[74px_minmax(0,1fr)_auto] gap-2 items-center rounded-lg border px-2 py-1.5 text-sm text-left no-underline hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2",
                             schedulePhaseClasses(item, true)
                           )}
                         >
@@ -11927,16 +10837,34 @@ function TeamProfile({
                           </span>
                           <span className="font-bold truncate">{displayTeamName(item.opponent)}</span>
                           <span className="font-black text-xs tabular-nums">{scheduleStatusLabel(item)}</span>
-                        </div>
+                        </a>
                       ))}
                     </div>
                   )}
                 </div>
               </div>
             )}
-          </button>
         </Card>
       </div>
+
+      {previewMatch && <MatchDetailsDialog darkMode={darkMode} title="Szczegóły meczu" onClose={() => setMatchPreviewId(null)}>
+        {previewMatch.match ? <MatchDetails
+          darkMode={darkMode} match={previewMatch.match}
+          openTeam={target => navigateFromMatchPreview(openTeam, target)}
+          openPlayer={target => navigateFromMatchPreview(openPlayer, target)}
+          goToLeague={target => navigateFromMatchPreview(goToLeague, target)}
+          openGallery={target => navigateFromMatchPreview(openGallery, target)}
+        /> : isLiveFixture(previewFixture || previewMatch) ? <LiveMatchDetails
+          darkMode={darkMode} fixture={previewFixture || previewMatch}
+          openTeam={target => navigateFromMatchPreview(openTeam, target)}
+          openPlayer={target => navigateFromMatchPreview(openPlayer, target)}
+        /> : <UpcomingMatchDetails
+          darkMode={darkMode} fixture={previewFixture || previewMatch}
+          stats={stats} matches={matches} playersByTeam={playersByTeam}
+          openTeam={target => navigateFromMatchPreview(openTeam, target)}
+          openPlayer={target => navigateFromMatchPreview(openPlayer, target)}
+        />}
+      </MatchDetailsDialog>}
 
       {showFullSchedule && (
         <Card darkMode={darkMode}>
@@ -12212,13 +11140,13 @@ function buildCareerHistory(player, allTeams) {
 
 function buildTeamHistory(team, currentLeague) {
   const history = [];
-  
+
   // Sezony historyczne z prawdziwymi danymi (bez 2025 - jest w trakcie)
   const historicalSeasons = [2024, 2023, 2022];
-  
+
   for (const season of historicalSeasons) {
     const seasonData = getTeamHistoryForSeason(team, season);
-    
+
     if (seasonData) {
       // Mamy prawdziwe dane dla tej drużyny w tym sezonie
       history.push({
@@ -12231,25 +11159,30 @@ function buildTeamHistory(team, currentLeague) {
     }
     // Jeśli brak danych - nie dodawaj tego sezonu do historii
   }
-  
+
   // Sezon 2025 jest aktualny - NIE dodawaj go do historii jako zakończony
   // (będzie widoczny jako aktualny sezon w głównym widoku)
-  
+
   return history;
 }
 
-function PlayerProfile({ darkMode, playerId, openTeam, onBack }) {
+function PlayerProfile({ darkMode, playerId, currentSeason, openMatch, openTeam, onBack }) {
   const [player, setPlayer] = useState(null);
   const [career, setCareer] = useState([]);
+  const [appearancesBySeason, setAppearancesBySeason] = useState({});
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchPlayerProfile(playerId).then(({ player: p, career: c }) => {
+    setPlayer(null);
+    setCareer([]);
+    setAppearancesBySeason({});
+    fetchPlayerProfile(playerId).then(({ player: p, career: c, appearancesBySeason: recorded }) => {
       if (!cancelled) {
         setPlayer(p);
         setCareer(c);
+        setAppearancesBySeason(recorded || {});
         setLoading(false);
       }
     }).catch(() => { if (!cancelled) setLoading(false); });
@@ -12272,7 +11205,7 @@ function PlayerProfile({ darkMode, playerId, openTeam, onBack }) {
 
   const currentTeam = career.length > 0 ? career[0].team : '';
   const positionNames = { BR: "Bramkarz", OBR: "Obrońca", POM: "Pomocnik", NAP: "Napastnik" };
-  const currentYear = new Date().getFullYear();
+  const currentYear = Number(warsawClock(simulationNow()).date.slice(0, 4));
 
   if (loading) {
     return (
@@ -12519,437 +11452,17 @@ function PlayerProfile({ darkMode, playerId, openTeam, onBack }) {
           </div>
         </Card>
       )}
-    </div>
-  );
-}
-
-function TournamentBracket({ darkMode, playoffs, champion }) {
-  const [selectedPhase, setSelectedPhase] = useState(3); // 1=QF, 2=SF, 3=Final
-
-  // Rozdzielamy mecze według stage
-  const qf = playoffs.filter((m) => m.stage === "QF"); // 4 mecze
-  const sf = playoffs.filter((m) => m.stage === "SF"); // 2 mecze
-  const thirdPlace = playoffs.find((m) => m.stage === "3rd");
-  const final = playoffs.find((m) => m.stage === "Final");
-
-  const MatchRow = ({ match, label }) => (
-    <div
-      className={classNames(
-        "p-3 rounded-xl border",
-        darkMode ? "border-white/10 bg-black/10" : "border-gray-200 bg-gray-50"
-      )}
-    >
-      <div className="grid grid-cols-[40px_minmax(0,1fr)_60px_minmax(0,1fr)_40px] gap-2 items-center text-sm">
-        <TeamLogo team={match.home} darkMode={darkMode} size={40} />
-        <div
-          className={classNames(
-            "truncate",
-            match.homeGoals > match.awayGoals && "font-black"
-          )}
-        >
-          {match.home}
-        </div>
-        <div
-          className={classNames(
-            "text-center font-black text-lg",
-            darkMode ? "text-white" : "text-black"
-          )}
-        >
-          {formatTeamScore(match.homeGoals, match.awayGoals)}
-        </div>
-        <div
-          className={classNames(
-            "truncate text-right",
-            match.awayGoals > match.homeGoals && "font-black"
-          )}
-        >
-          {match.away}
-        </div>
-        <TeamLogo team={match.away} darkMode={darkMode} size={40} />
-      </div>
-      {label && (
-        <div
-          className={classNames(
-            "text-xs mt-2 text-center",
-            darkMode ? "text-gray-400" : "text-gray-600"
-          )}
-        >
-          {label}
-        </div>
-      )}
-    </div>
-  );
-
-  return (
-    <Card darkMode={darkMode}>
-      <div className="font-extrabold mb-4">Faza Pucharowa</div>
-
-      {/* Zakładki faz */}
-      <div className="flex gap-2 mb-4">
-        {[
-          { id: 1, label: "FAZA 1", desc: "Ćwierćfinały" },
-          { id: 2, label: "FAZA 2", desc: "Półfinały" },
-          { id: 3, label: "FAZA 3", desc: "Finał" },
-        ].map((phase) => (
-          <button
-            key={phase.id}
-            onClick={() => setSelectedPhase(phase.id)}
-            className={classNames(
-              "flex-1 px-4 py-2 rounded-xl border font-bold e3d-btn",
-              selectedPhase === phase.id
-                ? "bg-blue-500 text-white border-blue-600"
-                : darkMode
-                ? "bg-white/5 border-white/10 hover:bg-white/10 text-gray-300"
-                : "bg-black/5 border-black/10 hover:bg-black/10 text-gray-700"
-            )}
-          >
-            {phase.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Zawartość wybranej fazy */}
-      {selectedPhase === 1 && (
-        <div className="space-y-3">
-          <div
-            className={classNames(
-              "text-sm font-bold mb-3",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
-          >
-            Ćwierćfinały
-          </div>
-          <MatchRow match={qf[0]} label="Ćwierćfinał 1 (A1 vs B2)" />
-          <MatchRow match={qf[1]} label="Ćwierćfinał 2 (B1 vs A2)" />
-          <MatchRow match={qf[2]} label="Ćwierćfinał 3 (C1 vs D2)" />
-          <MatchRow match={qf[3]} label="Ćwierćfinał 4 (D1 vs C2)" />
-        </div>
-      )}
-
-      {selectedPhase === 2 && (
-        <div className="space-y-3">
-          <div
-            className={classNames(
-              "text-sm font-bold mb-3",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
-          >
-            Półfinały
-          </div>
-          <MatchRow match={sf[0]} label="Półfinał 1" />
-          <MatchRow match={sf[1]} label="Półfinał 2" />
-        </div>
-      )}
-
-      {selectedPhase === 3 && (
-        <div className="space-y-3">
-          <div
-            className={classNames(
-              "text-sm font-bold mb-3",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
-          >
-            Finały
-          </div>
-
-          <div
-            className={classNames(
-              "p-4 rounded-xl border-2",
-              darkMode
-                ? "border-yellow-400/40 bg-yellow-400/10"
-                : "border-yellow-500/40 bg-yellow-100"
-            )}
-          >
-            <div className="text-center font-black mb-3">🏆 FINAŁ</div>
-            <div className="grid grid-cols-[40px_minmax(0,1fr)_60px_minmax(0,1fr)_40px] gap-2 items-center">
-              <TeamLogo team={final.home} darkMode={darkMode} size={40} />
-              <div
-                className={classNames(
-                  "truncate",
-                  final.homeGoals > final.awayGoals && "font-black"
-                )}
-              >
-                {final.home}
-              </div>
-              <div
-                className={classNames(
-                  "text-center font-black text-2xl",
-                  darkMode ? "text-white" : "text-black"
-                )}
-              >
-                {formatTeamScore(final.homeGoals, final.awayGoals)}
-              </div>
-              <div
-                className={classNames(
-                  "truncate text-right",
-                  final.awayGoals > final.homeGoals && "font-black"
-                )}
-              >
-                {final.away}
-              </div>
-              <TeamLogo team={final.away} darkMode={darkMode} size={40} />
-            </div>
-          </div>
-
-          {thirdPlace && (
-            <>
-              <div
-                className={classNames(
-                  "text-sm font-bold mt-4 mb-3",
-                  darkMode ? "text-gray-400" : "text-gray-600"
-                )}
-              >
-                O 3. miejsce
-              </div>
-              <MatchRow match={thirdPlace} label="🥉 Mecz o 3. miejsce" />
-            </>
-          )}
-
-          {/* Zwycięzca */}
-          <div
-            className={classNames(
-              "mt-6 p-4 rounded-2xl border-2 text-center",
-              darkMode
-                ? "border-yellow-400/60 bg-yellow-400/20"
-                : "border-yellow-500/60 bg-yellow-100"
-            )}
-          >
-            <div className="text-sm font-black mb-1">🏆 ZWYCIĘZCA TURNIEJU</div>
-            <div className="text-xl font-extrabold">{champion}</div>
-          </div>
-        </div>
-      )}
-    </Card>
-  );
-}
-
-function TournamentsPage({ darkMode, tournaments, openTeam }) {
-  const [selectedTournament, setSelectedTournament] = useState(null);
-
-  if (selectedTournament) {
-    const t = tournaments.find((x) => x.id === selectedTournament);
-    if (!t) return null;
-
-    return (
-      <div className="space-y-4">
-        <BackHeader
+      <Card darkMode={darkMode}>
+        <PlayerAppearances
+          key={`${playerId}:${currentSeason}`}
+          playerId={playerId}
+          career={career}
+          appearancesBySeason={appearancesBySeason}
+          currentSeason={currentSeason || currentYear}
           darkMode={darkMode}
-          title={t.name}
-          onBack={() => setSelectedTournament(null)}
+          onOpenMatch={openMatch}
         />
-
-        {/* 1. Podstawowe informacje */}
-        <Card darkMode={darkMode}>
-          <div
-            className={classNames(
-              "text-sm",
-              darkMode ? "text-gray-400" : "text-gray-600"
-            )}
-          >
-            <div>
-              <b>Data:</b> {t.date}
-            </div>
-            <div>
-              <b>Lokalizacja:</b> {t.location}
-            </div>
-            <div>
-              <b>Format:</b> 6 vs 6, halowe, 4 grupy po 4 drużyny
-            </div>
-          </div>
-        </Card>
-
-        {/* 2. Drzewko + MVP obok */}
-        <div className="grid lg:grid-cols-[1fr_300px] gap-4">
-          <TournamentBracket
-            darkMode={darkMode}
-            playoffs={t.playoffs}
-            champion={t.champion}
-          />
-
-          {/* MVP pionowo - kwadratowe */}
-          <div className="flex flex-col gap-3">
-            {/* MVP */}
-            <Card
-              darkMode={darkMode}
-              className="aspect-square flex items-center justify-center"
-            >
-              <div className="text-center p-4">
-                <div className="text-4xl mb-2">🏆</div>
-                <div className="font-extrabold text-xs mb-1">MVP TURNIEJU</div>
-                <div className="font-bold text-base">{t.mvp.name}</div>
-                <div
-                  className={classNames(
-                    "text-xs mt-1",
-                    darkMode ? "text-gray-400" : "text-gray-600"
-                  )}
-                >
-                  {t.mvp.team}
-                </div>
-              </div>
-            </Card>
-
-            {/* Król strzelców */}
-            <Card
-              darkMode={darkMode}
-              className="aspect-square flex items-center justify-center"
-            >
-              <div className="text-center p-4">
-                <div className="text-4xl mb-2">⚽</div>
-                <div className="font-extrabold text-xs mb-1">
-                  KRÓL STRZELCÓW
-                </div>
-                <div className="font-bold text-base">{t.topScorer.name}</div>
-                <div
-                  className={classNames(
-                    "text-xs mt-1",
-                    darkMode ? "text-gray-400" : "text-gray-600"
-                  )}
-                >
-                  {t.topScorer.team}
-                </div>
-                <div className="font-black text-green-400 mt-1 text-sm">
-                  {t.topScorer.goals} bramek
-                </div>
-              </div>
-            </Card>
-
-            {/* Najlepszy bramkarz */}
-            <Card
-              darkMode={darkMode}
-              className="aspect-square flex items-center justify-center"
-            >
-              <div className="text-center p-4">
-                <div className="text-4xl mb-2">🧤</div>
-                <div className="font-extrabold text-xs mb-1">
-                  NAJLEPSZY BRAMKARZ
-                </div>
-                <div className="font-bold text-base">{t.bestGK.name}</div>
-                <div
-                  className={classNames(
-                    "text-xs mt-1",
-                    darkMode ? "text-gray-400" : "text-gray-600"
-                  )}
-                >
-                  {t.bestGK.team}
-                </div>
-                <div className="font-black text-blue-400 mt-1 text-sm">
-                  {t.bestGK.cleanSheets} czyste konta
-                </div>
-              </div>
-            </Card>
-          </div>
-        </div>
-
-        {/* 3. Tabele grupowe */}
-        <div className="grid lg:grid-cols-2 gap-3">
-          {t.groupTables.map((grp, gIdx) => {
-            const groupLetter = String.fromCharCode(65 + gIdx); // A, B, C, D
-            return (
-              <Card key={gIdx} darkMode={darkMode}>
-                <div className="font-extrabold mb-3">Grupa {groupLetter}</div>
-
-                <div
-                  className={classNames(
-                    "rounded-2xl border overflow-hidden",
-                    darkMode
-                      ? "border-white/10 bg-white/5"
-                      : "border-gray-200 bg-white"
-                  )}
-                >
-                  {/* Nagłówki kolumn */}
-                  <div
-                    className={classNames(
-                      "grid grid-cols-[40px_1fr_40px_40px_40px_50px] gap-2 px-3 py-2 text-xs font-extrabold border-b",
-                      darkMode
-                        ? "bg-black/30 border-white/10 text-gray-300"
-                        : "bg-gray-100 border-gray-200 text-gray-700"
-                    )}
-                  >
-                    <div className="text-center">#</div>
-                    <div>Drużyna</div>
-                    <div className="text-center">W</div>
-                    <div className="text-center">R</div>
-                    <div className="text-center">P</div>
-                    <div className="text-center">Pkt</div>
-                  </div>
-
-                  {/* Wiersze drużyn */}
-                  {grp.map((team, idx) => (
-                    <div
-                      key={idx}
-                      className={classNames(
-                        "grid grid-cols-[40px_1fr_40px_40px_40px_50px] gap-2 px-3 py-2 text-sm items-center border-b last:border-b-0",
-                        darkMode
-                          ? "border-white/5 hover:bg-white/5"
-                          : "border-gray-100 hover:bg-gray-50"
-                      )}
-                    >
-                      <div className="text-center font-bold">{idx + 1}</div>
-                      <button
-                        onClick={() => openTeam(team.team)}
-                        className="font-bold hover:underline text-left truncate"
-                      >
-                        {team.team}
-                      </button>
-                      <div className="text-center">{team.win}</div>
-                      <div className="text-center">{team.draw}</div>
-                      <div className="text-center">{team.loss}</div>
-                      <div className="text-center font-black">{team.pts}</div>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      <div>
-        <div className="text-2xl font-extrabold">Turnieje</div>
-        <div
-          className={classNames(
-            "text-sm",
-            darkMode ? "text-gray-400" : "text-gray-600"
-          )}
-        >
-          Format 6 vs 6 halowe • 4 grupy po 4 drużyny • Faza pucharowa
-        </div>
-      </div>
-
-      {tournaments.length === 0 ? (
-        <Card darkMode={darkMode}>
-          <div className={classNames("text-center py-8", darkMode ? "text-gray-400" : "text-gray-500")}>
-            Brak turniejów
-          </div>
-        </Card>
-      ) : <div className="grid lg:grid-cols-2 gap-3">
-        {tournaments.map((t) => (
-          <Card key={t.id} darkMode={darkMode}>
-            <button
-              onClick={() => setSelectedTournament(t.id)}
-              className="w-full text-left"
-            >
-              <div className="font-extrabold text-lg mb-2">{t.name}</div>
-              <div
-                className={classNames(
-                  "text-sm",
-                  darkMode ? "text-gray-400" : "text-gray-600"
-                )}
-              >
-                <div>📅 {t.date}</div>
-                <div>📍 {t.location}</div>
-                <div className="mt-2 font-bold text-green-400">
-                  🏆 Zwycięzca: {t.champion}
-                </div>
-              </div>
-            </button>
-          </Card>
-        ))}
-      </div>}
+      </Card>
     </div>
   );
 }
@@ -13253,448 +11766,54 @@ function HomeSponsorCarousel({ sponsors = [], openSponsorLink }) {
   );
 }
 
-function HomeDashboardFeatureCard({
-  darkMode,
-  currentSeason,
-  featuredMatchData,
-  featuredMatchLive,
-  featuredMatchPlayed,
-  featuredTone,
-  seasonPulseLabel,
-  featuredStatusLabel,
-  featuredRoundLabel,
-  featuredMetaLine,
-  featuredActionLabel,
-  featuredHomeForm,
-  featuredAwayForm,
-  featuredPositionOf,
-  spotlightLeagues,
-  leagueLabel,
-  topScorer,
-  topAssister,
-  bestFormTeam,
-  expandedMatchId,
-  matchById,
-  stats = {},
-  matches = [],
-  playersByTeam = {},
-  goToLeague,
-  openLeagueStats,
-  openMatch,
-  openTeam,
-  openPlayer,
-  openGallery,
-  openHomeTab,
-  sponsors = [],
-  openSponsor,
-}) {
-  const primaryLeagueId = featuredMatchData?.league || spotlightLeagues[0]?.id || null;
-  const focusedLeagueId = primaryLeagueId;
-  const focusedLeagueTitle = focusedLeagueId ? leagueLabel(focusedLeagueId) : "MLPN";
-  const bestFormSummary = bestFormTeam?.form5?.length
-    ? bestFormTeam.form5.map((item) => item.result).join(" ")
-    : null;
-  const visibleSponsors = Array.isArray(sponsors) ? sponsors.filter((sponsor) => sponsor?.name) : [];
-  const featuredPlayedDetails = featuredMatchData?.id ? matchById?.[featuredMatchData.id] : null;
-  const featuredDetailsMatch = featuredPlayedDetails || featuredMatchData;
-  const featuredExpanded = !!featuredMatchData?.id && expandedMatchId === featuredMatchData.id;
-  const showSeasonHonours = Number(currentSeason) === 2026;
-  const openSponsorLink = (sponsor) => {
-    if (!sponsor) return;
-    if (sponsorRouteId(sponsor)) {
-      openSponsor?.(sponsor);
-    } else if (sponsor.websiteUrl) {
-      window.open(sponsor.websiteUrl, "_blank", "noopener,noreferrer");
-    }
-  };
+function TimelineMatchDetails({ fixture, darkMode, matches = [], stats, playersByTeam, openTeam, openPlayer, goToLeague, openGallery, onClose }) {
+  const navigate = callback => value => { onClose?.(); callback?.(value); };
+  const match = matches.find(item => item.id === fixture.id);
+  if (isLiveFixture(fixture)) return <LiveMatchDetails darkMode={darkMode} fixture={fixture} openTeam={navigate(openTeam)} openPlayer={navigate(openPlayer)} />;
+  if (match) return <>
+    {isMissingMatchResult(match) && <p className="mb-3 text-sm">Wynik nie został jeszcze uzupełniony.</p>}
+    <MatchDetails darkMode={darkMode} match={match} scoreLabel={isMissingMatchResult(match) ? "—" : undefined}
+      openTeam={navigate(openTeam)} openPlayer={navigate(openPlayer)} goToLeague={navigate(goToLeague)} openGallery={navigate(openGallery)} />
+  </>;
+  return <UpcomingMatchDetails darkMode={darkMode} fixture={fixture} stats={stats} matches={matches}
+    playersByTeam={playersByTeam} openTeam={navigate(openTeam)} openPlayer={navigate(openPlayer)} />;
+}
 
+export function HomeDashboardFeatureCard({
+  darkMode, currentSeason, fixtures = [], stats = {}, matches = [], playersByTeam = {},
+  goToLeague, openTeam, openPlayer, openGallery, openHomeTab, sponsors = [], openSponsor,
+}) {
+  const visibleSponsors = Array.isArray(sponsors) ? sponsors.filter(sponsor => sponsor?.name) : [];
+  const showSeasonHonours = Number(currentSeason) === 2026 && !(IS_SIMULATION && Number(currentSeason) >= Number(SIMULATION_DATE.slice(0, 4)));
+  const openSponsorLink = sponsor => {
+    if (!sponsor) return;
+    if (sponsorRouteId(sponsor)) openSponsor?.(sponsor);
+    else if (sponsor.websiteUrl) window.open(sponsor.websiteUrl, "_blank", "noopener,noreferrer");
+  };
   return (
-    <Card
-      darkMode={darkMode}
-      className={classNames(
-        "mlpn-home-hero mlpn-navy-surface self-start p-0 overflow-hidden",
-        showSeasonHonours && "mlpn-home-season-summary",
-        !showSeasonHonours && featuredMatchLive && "mlpn-live-frame"
-      )}
-    >
+    <Card darkMode={darkMode} className={classNames("mlpn-home-hero mlpn-navy-surface self-start p-0 overflow-hidden", showSeasonHonours && "mlpn-home-season-summary")}>
       <div className="relative overflow-hidden p-4 sm:p-5 lg:p-6">
         <div className="relative z-[1] space-y-4 lg:space-y-5">
           {showSeasonHonours ? (
-            <SeasonHonoursCarousel
-              TeamLogo={TeamLogo}
-              openTeam={openTeam}
-              openPlayer={openPlayer}
+            <SeasonHonoursCarousel TeamLogo={TeamLogo} openTeam={openTeam} openPlayer={openPlayer}
               playerHref={playerId => buildRouteUrl({ activeContext: "home", activeSection: "home", selectedPlayerId: playerId, currentSeason })}
-              goToLeague={goToLeague}
-            />
+              goToLeague={goToLeague} />
           ) : (
-          <>
-          <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-            <div className="space-y-3">
-              <div className="flex flex-wrap gap-2">
-                <span className="mlpn-home-badge border-white/20 bg-white/10 text-white">
-                  MLPN Match Center
-                </span>
-                <span className={classNames("mlpn-home-badge", featuredTone.badge)}>
-                  {featuredMatchLive ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="mlpn-live-dot" aria-hidden="true" />
-                      LIVE
-                    </span>
-                  ) : (
-                    featuredStatusLabel
-                  )}
-                </span>
-                <span className="mlpn-home-badge border-white/15 bg-black/20 text-white/75">
-                  {featuredRoundLabel}
-                </span>
-              </div>
-
-              <div>
-                <div className="text-[11px] font-black tracking-[0.2em] uppercase text-white/70">
-                  {seasonPulseLabel}
-                </div>
-                <div className="mt-2 text-3xl sm:text-4xl lg:text-[2.9rem] font-black leading-[0.92] text-white">
-                  {featuredMatchData ? "Mecz pod lupą" : "Puls sezonu"}
-                </div>
-                <div className="mt-3 max-w-3xl text-sm sm:text-base text-white/80 leading-relaxed">
-                  {featuredMatchData
-                    ? "Wybrany mecz kolejki z kontekstem tabeli i szybkim wejściem do szczegółów."
-                    : "Najważniejsze informacje z ligi w jednym miejscu."}
-                </div>
-              </div>
-            </div>
-
-            <div className="w-full xl:max-w-[330px]">
-              <div className="rounded-[24px] border border-white/12 bg-black/20 p-3 backdrop-blur-sm">
-                <div className="text-[10px] uppercase tracking-[0.18em] font-black text-white/55">
-                  Na teraz
-                </div>
-                <div className="mt-1 text-sm font-bold text-white/90">
-                  {featuredMetaLine}
-                </div>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
-                  {primaryLeagueId && (
-                    <button
-                      type="button"
-                      onClick={() => goToLeague?.(primaryLeagueId)}
-                      className="rounded-2xl border border-white/15 bg-white/10 px-3 py-3 text-sm font-black text-white transition-colors hover:bg-white/15"
-                    >
-                      {leagueLabel(primaryLeagueId)}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      featuredMatchData ? openMatch?.(featuredMatchData.id) : openHomeTab("news")
-                    }
-                    className="rounded-2xl border border-white/15 bg-white px-3 py-3 text-sm font-black text-slate-900 transition-colors hover:bg-slate-100"
-                  >
-                    {featuredMatchData ? featuredActionLabel : "Aktualności ligi"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-              <div className={classNames(
-                "rounded-[30px] border border-white/12 bg-black/20 p-3 sm:p-4 lg:p-5 backdrop-blur-sm",
-                featuredMatchLive && "mlpn-live-frame-inner"
-              )}>
-            <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_240px_minmax(0,1fr)] lg:items-center">
-              <button
-                type="button"
-                onClick={() => featuredMatchData?.home && openTeam?.(featuredMatchData.home)}
-                disabled={!featuredMatchData?.home}
-                className="mlpn-home-panel rounded-[24px] border p-4 text-left lg:text-right disabled:cursor-default"
-              >
-                <div className="flex items-center gap-3 lg:flex-row-reverse">
-                  <TeamLogo
-                    team={featuredMatchData?.home}
-                    darkMode={true}
-                    size={72}
-                    framed={false}
-                    imgScale={0.92}
-                    onClick={() => featuredMatchData?.home && openTeam?.(featuredMatchData.home)}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[10px] uppercase tracking-[0.18em] font-black text-white/55">
-                      {featuredMatchData?.home
-                        ? featuredPositionOf(featuredMatchData.home)
-                          ? `#${featuredPositionOf(featuredMatchData.home)} w tabeli`
-                          : "Drużyna gospodarzy"
-                        : "Brak danych"}
-                    </div>
-                    <div className="mt-1 whitespace-normal text-xl sm:text-[1.55rem] font-black text-white leading-[1.05]">
-                      {featuredMatchData?.home
-                        ? displayTeamName(featuredMatchData.home)
-                        : "Czekamy na mecz"}
-                    </div>
-                    <div className="mt-3 flex items-center gap-1 lg:justify-end">
-                      {featuredHomeForm.length ? (
-                        featuredHomeForm.map((item, idx) => (
-                          <FormDot
-                            key={`featured-home-form-${featuredMatchData?.id || "none"}-${idx}`}
-                            v={item.result}
-                            title={item.score ? `${item.score} ${displayTeamName(item.opponent)}` : `Forma: ${item.result}`}
-                            small
-                          />
-                        ))
-                      ) : (
-                        <span className="text-xs text-white/55">Forma pojawi się po rozegraniu spotkań.</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </button>
-
-              <div className="rounded-[26px] border border-white/12 bg-white/[0.07] px-4 py-5 text-center shadow-[0_14px_30px_rgba(2,7,17,0.18)]">
-                <div className="text-[10px] uppercase tracking-[0.18em] font-black text-white/60">
-                  {featuredMatchData ? featuredMetaLine : "MLPN"}
-                </div>
-                {featuredMatchData ? (
-                  featuredMatchLive ? (
-                    <>
-                      <LiveBadge className="mx-auto mt-3" />
-                      <div className="mt-3 flex items-end justify-center gap-2 text-white">
-                        <span className="text-5xl sm:text-6xl font-black leading-none">
-                          {featuredMatchData.homeGoals ?? 0}
-                        </span>
-                        <span className="pb-1 text-2xl font-black text-red-200/75">-</span>
-                        <span className="text-5xl sm:text-6xl font-black leading-none">
-                          {featuredMatchData.awayGoals ?? 0}
-                        </span>
-                      </div>
-                      <div className="mt-2 text-sm font-semibold text-red-100">
-                        Aktualny wynik
-                      </div>
-                    </>
-                  ) : featuredMatchPlayed ? (
-                    <>
-                      <div className="mt-3 flex items-end justify-center gap-2 text-white">
-                        <span className="text-5xl sm:text-6xl font-black leading-none">
-                          {featuredMatchData.homeGoals}
-                        </span>
-                        <span className="pb-1 text-2xl font-black text-white/45">:</span>
-                        <span className="text-5xl sm:text-6xl font-black leading-none">
-                          {featuredMatchData.awayGoals}
-                        </span>
-                      </div>
-                      <div className="mt-2 text-sm font-semibold text-white/72">
-                        Końcowy rezultat
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className={classNames(
-                        "mt-3 font-black leading-none text-white",
-                        featuredMatchData.scheduleHidden ? "text-2xl sm:text-3xl" : "text-4xl sm:text-5xl"
-                      )}>
-                        {featuredMatchData.scheduleHidden
-                          ? "Termin wkrótce"
-                          : featuredMatchData.time || "Godzina TBD"}
-                      </div>
-                      <div className="mt-2 text-sm font-semibold text-white/72">
-                        {featuredMatchData.scheduleHidden
-                          ? "Dokładny dzień i godzina zostaną podane później"
-                          : "Start spotkania"}
-                      </div>
-                    </>
-                  )
-                ) : (
-                  <>
-                    <div className="mt-3 text-4xl sm:text-5xl font-black leading-none text-white">
-                      MLPN
-                    </div>
-                    <div className="mt-2 text-sm font-semibold text-white/72">
-                      Czekamy na kolejne wydarzenie
-                    </div>
-                  </>
-                )}
-
-                {featuredMatchData && (
-                  <>
-                    <MediaIcons
-                      darkMode={true}
-                      videoUrl={featuredMatchData.videoUrl}
-                      galleryUrl={featuredMatchData.galleryUrl}
-                      onOpenGallery={
-                        featuredMatchData.hasGallery
-                          ? () => openGallery?.(featuredMatchData)
-                          : undefined
-                      }
-                      galleryCount={featuredMatchData.galleryCount || 0}
-                      className="mt-4 justify-center"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => openMatch?.(featuredMatchData.id)}
-                      className="mt-4 w-full rounded-2xl border border-white/15 bg-white/10 px-3 py-3 text-sm font-black text-white transition-colors hover:bg-white/15"
-                    >
-                      {featuredActionLabel}
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => featuredMatchData?.away && openTeam?.(featuredMatchData.away)}
-                disabled={!featuredMatchData?.away}
-                className="mlpn-home-panel rounded-[24px] border p-4 text-left disabled:cursor-default"
-              >
-                <div className="flex items-center gap-3">
-                  <TeamLogo
-                    team={featuredMatchData?.away}
-                    darkMode={true}
-                    size={72}
-                    framed={false}
-                    imgScale={0.92}
-                    onClick={() => featuredMatchData?.away && openTeam?.(featuredMatchData.away)}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[10px] uppercase tracking-[0.18em] font-black text-white/55">
-                      {featuredMatchData?.away
-                        ? featuredPositionOf(featuredMatchData.away)
-                          ? `#${featuredPositionOf(featuredMatchData.away)} w tabeli`
-                          : "Drużyna gości"
-                        : "Brak danych"}
-                    </div>
-                    <div className="mt-1 whitespace-normal text-xl sm:text-[1.55rem] font-black text-white leading-[1.05]">
-                      {featuredMatchData?.away
-                        ? displayTeamName(featuredMatchData.away)
-                        : "Czekamy na rywala"}
-                    </div>
-                    <div className="mt-3 flex items-center gap-1">
-                      {featuredAwayForm.length ? (
-                        featuredAwayForm.map((item, idx) => (
-                          <FormDot
-                            key={`featured-away-form-${featuredMatchData?.id || "none"}-${idx}`}
-                            v={item.result}
-                            title={item.score ? `${item.score} ${displayTeamName(item.opponent)}` : `Forma: ${item.result}`}
-                            small
-                          />
-                        ))
-                      ) : (
-                        <span className="text-xs text-white/55">Forma pojawi się po rozegraniu spotkań.</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {featuredExpanded && featuredDetailsMatch && (
-            <div
-              id={`details-${featuredMatchData.id}`}
-              className="rounded-[24px] border border-white/10 bg-black/15 p-2 sm:p-3"
-            >
-              {featuredMatchLive ? (
-                <LiveMatchDetails
-                  darkMode={true}
-                  fixture={featuredMatchData}
-                  openTeam={openTeam}
-                  openPlayer={openPlayer}
-                />
-              ) : featuredMatchPlayed || featuredPlayedDetails ? (
-                <MatchDetailsInline
-                  darkMode={true}
-                  match={featuredDetailsMatch}
-                  openTeam={openTeam}
-                  openPlayer={openPlayer}
-                  openGallery={openGallery}
-                />
-              ) : (
-                <UpcomingMatchDetailsInline
-                  darkMode={true}
-                  fixture={featuredMatchData}
-                  stats={stats}
-                  matches={matches}
-                  playersByTeam={playersByTeam}
-                  openTeam={openTeam}
-                  openPlayer={openPlayer}
-                />
-              )}
-            </div>
+            <HomeMatchTimeline fixtures={fixtures} season={currentSeason} darkMode={darkMode} onOpenTeam={openTeam}
+              getTeamLogo={team => activeTeamLogoRegistry[team]}
+              onOpenSchedule={() => openHomeTab?.("schedule")}
+              scheduleHref={buildRouteUrl({ activeContext: "home", activeSection: "schedule", currentSeason })}
+              matchHref={fixture => buildRouteUrl({ activeContext: "home", activeSection: "home", selectedMatchId: fixture.id, matchViewMode: "page", currentSeason })}
+              teamHref={team => buildRouteUrl({ activeContext: "home", activeSection: "home", selectedTeam: team, currentSeason })}
+              renderMatchDetails={(fixture, onClose) => <TimelineMatchDetails fixture={fixture} onClose={onClose} darkMode={darkMode}
+                matches={matches} stats={stats} playersByTeam={playersByTeam} openTeam={openTeam}
+                openPlayer={openPlayer} goToLeague={goToLeague} openGallery={openGallery} />}
+            />
           )}
-
-          <div className="grid gap-2 md:grid-cols-3">
-            <button
-              type="button"
-              disabled={!focusedLeagueId}
-              onClick={() => focusedLeagueId && openLeagueStats?.(focusedLeagueId, "scorers")}
-              className="rounded-[22px] border border-white/10 bg-black/15 p-4 text-left transition-colors enabled:hover:bg-white/10 disabled:cursor-default"
-            >
-              <div className="text-[10px] uppercase tracking-[0.18em] font-black text-white/55">
-                Strzelec • {focusedLeagueTitle}
-              </div>
-              <div className="mt-2 text-lg font-black text-white">
-                {topScorer?.name || "Brak danych"}
-              </div>
-              <div className="mt-1 text-sm text-white/70">
-                {topScorer
-                  ? `${displayTeamName(topScorer.team)} • ${topScorer.goals || 0} goli`
-                  : "Po pierwszych golach pokażemy lidera tej ligi."}
-              </div>
-            </button>
-
-            <button
-              type="button"
-              disabled={!focusedLeagueId}
-              onClick={() => focusedLeagueId && openLeagueStats?.(focusedLeagueId, "teams")}
-              className="rounded-[22px] border border-white/10 bg-black/15 p-4 text-left transition-colors enabled:hover:bg-white/10 disabled:cursor-default"
-            >
-              <div className="text-[10px] uppercase tracking-[0.18em] font-black text-white/55">
-                Forma • {focusedLeagueTitle}
-              </div>
-              <div className="mt-2 text-lg font-black text-white">
-                {bestFormTeam?.team ? displayTeamName(bestFormTeam.team) : "Brak danych"}
-              </div>
-              <div className="mt-1 text-sm text-white/70">
-                {bestFormTeam
-                  ? `${bestFormTeam.points} pkt w ostatnich ${bestFormTeam.games} meczach${bestFormSummary ? ` • ${bestFormSummary}` : ""}`
-                  : "Forma zespołów pojawi się po rozegraniu spotkań."}
-              </div>
-            </button>
-
-            <button
-              type="button"
-              disabled={!focusedLeagueId}
-              onClick={() => focusedLeagueId && openLeagueStats?.(focusedLeagueId, "assists")}
-              className="rounded-[22px] border border-white/10 bg-black/15 p-4 text-left transition-colors enabled:hover:bg-white/10 disabled:cursor-default"
-            >
-              <div className="text-[10px] uppercase tracking-[0.18em] font-black text-white/55">
-                Asysty • {focusedLeagueTitle}
-              </div>
-              <div className="mt-2 text-lg font-black text-white">
-                {topAssister?.name || "Brak danych"}
-              </div>
-              <div className="mt-1 text-sm text-white/70">
-                {topAssister
-                  ? `${displayTeamName(topAssister.team)} • ${topAssister.assists || 0} asyst`
-                  : "Ranking asyst pojawi się po rozegraniu spotkań."}
-              </div>
-            </button>
-          </div>
-
-          </>
-          )}
-
           {visibleSponsors.length > 0 && (
             <div className="flex flex-col gap-2 rounded-[22px] border border-white/10 bg-black/10 px-3 py-3 md:flex-row md:items-center md:justify-between">
-              <div className="shrink-0 md:w-[112px]">
-                <span className="text-[10px] font-black uppercase tracking-[0.18em] text-white/45">
-                  Wspierają nas
-                </span>
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <HomeSponsorCarousel
-                  sponsors={visibleSponsors}
-                  openSponsorLink={openSponsorLink}
-                />
-              </div>
+              <div className="shrink-0 md:w-[112px]"><span className="text-[10px] font-black uppercase tracking-[0.18em] text-white/45">Wspierają nas</span></div>
+              <div className="min-w-0 flex-1"><HomeSponsorCarousel sponsors={visibleSponsors} openSponsorLink={openSponsorLink} /></div>
             </div>
           )}
         </div>
@@ -13711,7 +11830,7 @@ function HomeDashboardSeasonPulseCard({
   goToLeague,
 }) {
   return (
-    <Card darkMode={darkMode} className="p-0 overflow-hidden">
+    <Card darkMode={darkMode} className="mlpn-home-pulse p-0 overflow-hidden">
       <div
         className={classNames(
           "px-4 pt-4 pb-2 border-b",
@@ -13735,7 +11854,7 @@ function HomeDashboardSeasonPulseCard({
             <div
               key={`pulse-${item.label}`}
               className={classNames(
-                "rounded-2xl border p-3",
+                "mlpn-home-pulse__stat rounded-2xl border p-3",
                 darkMode
                   ? "bg-black/10 border-white/10"
                   : "bg-gray-50 border-gray-200"
@@ -13920,7 +12039,7 @@ function GlobalNewsBar({
   return (
     <section
       className={classNames(
-        "mt-[68px] border-b backdrop-blur-xl md:hidden",
+        "mlpn-mobile-news mt-[68px] border-b backdrop-blur-xl md:hidden",
         darkMode
           ? "border-white/10 bg-[#0b1220]/95 text-white shadow-[0_12px_28px_rgba(0,0,0,0.28)]"
           : "border-slate-200/70 bg-white/95 text-slate-900 shadow-[0_12px_24px_rgba(15,23,42,0.12)]"
@@ -14066,7 +12185,7 @@ function HomeDashboardNewsCard({ darkMode, latestNews = [], openHomeTab, openMat
   const previewNews = latestNews.slice(0, HOME_NEWS_PREVIEW_LIMIT);
 
   return (
-    <Card darkMode={darkMode}>
+    <Card darkMode={darkMode} className="mlpn-home-news">
       <div className="flex items-center justify-between gap-2 mb-3">
         <div>
           <div className="text-xl font-extrabold">Aktualności MLPN</div>
@@ -14109,7 +12228,7 @@ function HomeDashboardNewsCard({ darkMode, latestNews = [], openHomeTab, openMat
             <div
               key={n.id}
               className={classNames(
-                "rounded-xl border p-3",
+                "mlpn-home-news__item rounded-xl border p-3",
                 darkMode
                   ? "border-white/10 bg-black/10"
                   : "border-gray-200 bg-white"
@@ -14513,6 +12632,7 @@ function HomeDashboardMatchStrip({
   openGallery,
   leagueLabel,
   suppressDetailsForId,
+  resultsOnly = false,
 }) {
   const renderUpcoming = (f) => {
     const playedMatch = matchById?.[f.id];
@@ -14743,8 +12863,8 @@ function HomeDashboardMatchStrip({
   };
 
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      <Card darkMode={darkMode} className="p-0 overflow-hidden">
+    <div className={classNames("grid gap-3", !resultsOnly && "lg:grid-cols-2")}>
+      {!resultsOnly && <Card darkMode={darkMode} className="p-0 overflow-hidden">
         <div className={classNames("px-4 pt-4 pb-2 border-b", darkMode ? "border-white/10" : "border-gray-200")}>
           <div className="text-lg font-extrabold">Najbliższe mecze</div>
           <div className={classNames("text-xs", darkMode ? "text-gray-400" : "text-gray-600")}>
@@ -14760,7 +12880,7 @@ function HomeDashboardMatchStrip({
             </div>
           )}
         </div>
-      </Card>
+      </Card>}
 
       <Card darkMode={darkMode} className="p-0 overflow-hidden">
         <div className={classNames("px-4 pt-4 pb-2 border-b", darkMode ? "border-white/10" : "border-gray-200")}>
@@ -14790,6 +12910,7 @@ function HomeDashboard({
   stats = {},
   news = [],
   polls = [],
+  pollVotes,
   sponsors = [],
   typerMatches = [],
   openTeam,
@@ -14809,8 +12930,8 @@ function HomeDashboard({
   seasonSummary,
   currentSeason,
 }) {
-  const isCompleted = seasonStatus === 'completed';
-  const isActiveSeason = seasonStatus === 'active' || seasonStatus === 'in_progress';
+  const simulatedSeason = IS_SIMULATION && Number(currentSeason) >= Number(SIMULATION_DATE.slice(0, 4));
+  const isCompleted = !simulatedSeason && seasonStatus === 'completed';
   const leagueLabel = (id) => ({ "1st": "I Liga", "2nd": "II Liga", "3rd": "III Liga" }[id] || id);
   const isExcludedFromProgress = (status) => {
     const key = String(status || "").toLowerCase();
@@ -14840,7 +12961,6 @@ function HomeDashboard({
     ? typerMatches.filter((item) => item && typeof item === "object")
     : [];
   const tableByLeague = safeStats.tableByLeague || {};
-  const teamStatsByTeam = safeStats.teamStats || {};
   const topScorers = (Array.isArray(safeStats.topScorers) ? safeStats.topScorers : [])
     .filter((row) => isPositiveStatLeader(row, "goals"));
   const topAssists = (Array.isArray(safeStats.topAssists) ? safeStats.topAssists : [])
@@ -14980,22 +13100,8 @@ function HomeDashboard({
         : [],
     [latestPoll]
   );
-  const latestPollVotesKey = Array.isArray(latestPoll?.votes)
-    ? latestPoll.votes.map((value) => Number(value || 0)).join("|")
-    : "";
-  const [heroPollCounts, setHeroPollCounts] = useState([]);
-  const [heroPollVoteIdx, setHeroPollVoteIdx] = useState(null);
-  useEffect(() => {
-    if (!latestPollOptions.length) {
-      setHeroPollCounts([]);
-      setHeroPollVoteIdx(null);
-      return;
-    }
-    setHeroPollCounts(
-      latestPollOptions.map((_, idx) => Number(latestPoll?.votes?.[idx] || 0))
-    );
-    setHeroPollVoteIdx(null);
-  }, [latestPoll?.id, latestPollOptions.length, latestPollVotesKey]);
+  const heroPollCounts = pollVotes?.counts[latestPoll?.id] || latestPoll?.votes || [];
+  const heroPollVoteIdx = pollVotes?.userVotes[latestPoll?.id] ?? null;
 
   const heroSlides = useMemo(() => {
     const slides = [];
@@ -15113,20 +13219,11 @@ function HomeDashboard({
   };
 
   const activeHeroKind = activeHeroSlide?.kind || (activeHeroSlide?.key ? String(activeHeroSlide.key).split("-")[0] : null);
-  const heroPollIsArchived = !!latestPoll && (latestPoll.status === "archived" || latestPoll.active === false);
+  const heroPollIsArchived = pollClosed(latestPoll);
   const heroPollTotalVotes = heroPollCounts.reduce((a, b) => a + b, 0);
   const heroPollShowResults = heroPollVoteIdx !== null || heroPollIsArchived;
 
-  const voteInHeroPoll = (idx) => {
-    if (!latestPollOptions.length || heroPollIsArchived) return;
-    setHeroPollCounts((prev) => {
-      const next = prev.length ? [...prev] : latestPollOptions.map(() => 0);
-      if (heroPollVoteIdx !== null && next[heroPollVoteIdx] > 0) next[heroPollVoteIdx] -= 1;
-      next[idx] = (next[idx] || 0) + 1;
-      return next;
-    });
-    setHeroPollVoteIdx(idx);
-  };
+  const voteInHeroPoll = idx => pollVotes?.vote(latestPoll?.id, idx);
 
   const selectHeroTyperPickInstant = (matchId, value) => {
     setHeroTyperSubmitted(false);
@@ -15218,115 +13315,7 @@ function HomeDashboard({
     };
   }, [heroSlides.length]);
 
-  const featuredMatchData = useMemo(
-    () => liveFixtures[0] || heroUpcoming || heroRecent || upcoming[0] || lastMatches[0] || null,
-    [liveFixtures, heroUpcoming, heroRecent, upcoming, lastMatches]
-  );
-  const featuredMatchLive = isLiveFixture(featuredMatchData);
-  const featuredMatchPlayed =
-    !featuredMatchLive && featuredMatchData?.homeGoals != null && featuredMatchData?.awayGoals != null;
-  const featuredLeagueTable = featuredMatchData?.league
-    ? tableByLeague[featuredMatchData.league] || []
-    : [];
-  const featuredLeagueHasResults = hasLeagueTableResults(featuredLeagueTable);
-  const featuredPositionOf = (team) =>
-    featuredLeagueHasResults
-      ? featuredLeagueTable.find((row) => row.team === team)?.pos || null
-      : null;
-  const featuredFormOf = (team) =>
-    Array.isArray(teamStatsByTeam?.[team]?.form5)
-      ? teamStatsByTeam[team].form5.slice(0, 5).map(normalizeFormItem).filter(Boolean)
-      : [];
-  const featuredHomeForm = featuredMatchData?.home
-    ? featuredFormOf(featuredMatchData.home)
-    : [];
-  const featuredAwayForm = featuredMatchData?.away
-    ? featuredFormOf(featuredMatchData.away)
-    : [];
   const spotlightLeagues = leagueOverview.slice(0, 3);
-  const bestFormTeams = useMemo(() => {
-    return Object.values(teamStatsByTeam || {})
-      .map((team) => {
-        const form5 = Array.isArray(team?.form5)
-          ? team.form5.slice(0, 5).map(normalizeFormItem).filter(Boolean)
-          : [];
-        if (!form5.length || !team?.team || team?.withdrawn) return null;
-        const points = form5.reduce(
-          (sum, item) => sum + (item?.result === "W" ? 3 : item?.result === "R" ? 1 : 0),
-          0
-        );
-        const wins = form5.filter((item) => item?.result === "W").length;
-        return {
-          team: team.team,
-          league: team.league,
-          form5,
-          points,
-          wins,
-          games: form5.length,
-        };
-      })
-      .filter(Boolean)
-      .sort((a, b) => {
-        if (b.points !== a.points) return b.points - a.points;
-        if (b.wins !== a.wins) return b.wins - a.wins;
-        return a.team.localeCompare(b.team, "pl");
-      });
-  }, [teamStatsByTeam]);
-  const bestFormTeam = bestFormTeams[0] || null;
-  const featuredStatsLeagueId = featuredMatchData?.league || null;
-  const featuredTopScorer = featuredStatsLeagueId
-    ? topScorers.find((row) => row.league === featuredStatsLeagueId) || null
-    : topScorers[0] || null;
-  const featuredTopAssister = featuredStatsLeagueId
-    ? topAssists.find((row) => row.league === featuredStatsLeagueId) || null
-    : topAssists[0] || null;
-  const featuredBestFormTeam = featuredStatsLeagueId
-    ? bestFormTeams.find((row) => row.league === featuredStatsLeagueId) || null
-    : bestFormTeam;
-  const featuredTone =
-    featuredMatchLive
-      ? {
-          badge: "border-red-300/60 bg-red-500/30 text-red-50",
-          pill: "text-red-50 bg-red-500/18 border-red-300/40",
-          line: "bg-red-300/90",
-        }
-      : featuredMatchData?.league === "1st"
-      ? {
-          badge: "border-rose-300/35 bg-rose-400/12 text-rose-100",
-          pill: "text-rose-100 bg-rose-400/14 border-rose-300/30",
-          line: "bg-rose-300/80",
-        }
-      : featuredMatchData?.league === "2nd"
-      ? {
-          badge: "border-sky-300/35 bg-sky-400/12 text-sky-100",
-          pill: "text-sky-100 bg-sky-400/14 border-sky-300/30",
-          line: "bg-sky-300/80",
-        }
-      : {
-          badge: "border-emerald-300/35 bg-emerald-400/12 text-emerald-100",
-          pill: "text-emerald-100 bg-emerald-400/14 border-emerald-300/30",
-          line: "bg-emerald-300/80",
-        };
-  const seasonPulseLabel = isCompleted
-    ? `Sezon ${currentSeason} został zamknięty`
-    : isActiveSeason
-    ? `Gramy kolejkę ${currentRound}`
-    : `Trwają przygotowania do sezonu ${currentSeason}`;
-  const featuredStatusLabel = "Wybrany mecz";
-  const featuredRoundLabel =
-    featuredMatchData?.round != null ? `Kolejka ${featuredMatchData.round}` : "MLPN";
-  const featuredMetaLine = featuredMatchData
-    ? fixtureDashboardMetaLine(
-        featuredMatchData,
-        featuredRoundLabel,
-        featuredMatchPlayed ? leagueLabel(featuredMatchData.league) : ""
-      )
-    : seasonPulseLabel;
-  const featuredActionLabel = featuredMatchLive
-    ? "Śledź LIVE"
-    : featuredMatchPlayed
-    ? "Pełen raport meczu"
-    : "Szczegóły spotkania";
   const featuredStoryButtons = heroSlideButtonDefs.filter((b) => hasHeroSlideKind(b.kind));
 
   return (
@@ -15341,25 +13330,7 @@ function HomeDashboard({
             <HomeDashboardFeatureCard
               darkMode={darkMode}
               currentSeason={currentSeason}
-              featuredMatchData={featuredMatchData}
-              featuredMatchLive={featuredMatchLive}
-              featuredMatchPlayed={featuredMatchPlayed}
-              featuredTone={featuredTone}
-              seasonPulseLabel={seasonPulseLabel}
-              featuredStatusLabel={featuredStatusLabel}
-              featuredRoundLabel={featuredRoundLabel}
-              featuredMetaLine={featuredMetaLine}
-              featuredActionLabel={featuredActionLabel}
-              featuredHomeForm={featuredHomeForm}
-              featuredAwayForm={featuredAwayForm}
-              featuredPositionOf={featuredPositionOf}
-              spotlightLeagues={spotlightLeagues}
-              leagueLabel={leagueLabel}
-              topScorer={featuredTopScorer}
-              topAssister={featuredTopAssister}
-              bestFormTeam={featuredBestFormTeam}
-              expandedMatchId={expandedMatchId}
-              matchById={matchById}
+              fixtures={fixtures}
               stats={stats}
               matches={matches}
               playersByTeam={playersByTeam}
@@ -15389,9 +13360,7 @@ function HomeDashboard({
                 openPlayer={openPlayer}
                 openGallery={openGallery}
                 leagueLabel={leagueLabel}
-                suppressDetailsForId={
-                  featuredMatchData?.id === expandedMatchId ? featuredMatchData.id : null
-                }
+                resultsOnly
               />
             )}
 
@@ -17347,64 +15316,13 @@ function TyperPage({
   );
 }
 
-function PollsPage({ darkMode, polls }) {
-  const [tab, setTab] = useState("new"); // new | voted | archived
-  const [userVotes, setUserVotes] = useState({}); // pollId -> optionIndex
-  const [processedVotes, setProcessedVotes] = useState(new Set()); // ankiety po zakończonej animacji
-  const [counts, setCounts] = useState(() => {
-    const obj = {};
-    for (const p of polls)
-      obj[p.id] = p.votes || p.options.map(() => 0);
-    return obj;
-  });
-  const [collapsingPolls, setCollapsingPolls] = useState(new Set()); // animacja zwijania
-
-  const vote = (pollId, idx) => {
-    const alreadyVoted = userVotes[pollId] !== undefined;
-
-    if (alreadyVoted) {
-      // Zmiana głosu - odejmij stary, dodaj nowy
-      setCounts((prev) => {
-        const next = { ...prev };
-        next[pollId] = [...next[pollId]];
-        next[pollId][userVotes[pollId]] -= 1;
-        next[pollId][idx] += 1;
-        return next;
-      });
-    } else {
-      // Nowy głos - dodaj i oznacz jako przetworzoną
-      setCounts((prev) => {
-        const next = { ...prev };
-        next[pollId] = [...next[pollId]];
-        next[pollId][idx] += 1;
-        return next;
-      });
-
-      // Zacznij zanikanie po 2s
-      setTimeout(() => {
-        setCollapsingPolls((prev) => new Set([...prev, pollId]));
-
-        // Po 1.5s animacji oznacz jako przetworzoną
-        setTimeout(() => {
-          setCollapsingPolls((prev) => {
-            const next = new Set(prev);
-            next.delete(pollId);
-            return next;
-          });
-          setProcessedVotes((prev) => new Set([...prev, pollId]));
-        }, 1500);
-      }, 2000);
-    }
-
-    setUserVotes((prev) => ({ ...prev, [pollId]: idx }));
-  };
-
-  // Filtrowanie ankiet - użyj processedVotes dla podziału na Nowe/Zagłosowane
-  const activePolls = polls.filter((p) => p.status === "active");
-  const archivedPolls = polls.filter((p) => p.status === "archived");
-
-  const newPolls = activePolls.filter((p) => !processedVotes.has(p.id));
-  const votedPolls = activePolls.filter((p) => processedVotes.has(p.id));
+function PollsPage({ darkMode, polls, pollVotes }) {
+  const [tab, setTab] = useState("new");
+  const { counts, userVotes, vote, pending } = pollVotes;
+  const activePolls = polls.filter(p => !pollClosed(p));
+  const archivedPolls = polls.filter(pollClosed);
+  const newPolls = activePolls.filter(p => userVotes[p.id] === undefined);
+  const votedPolls = activePolls.filter(p => userVotes[p.id] !== undefined);
 
   let displayPolls = [];
   if (tab === "new") displayPolls = newPolls;
@@ -17426,7 +15344,7 @@ function PollsPage({ darkMode, polls }) {
       </div>
 
       {/* Zakładki */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {[
           { id: "new", label: "Nowe", count: newPolls.length },
           { id: "voted", label: "Zagłosowane", count: votedPolls.length },
@@ -17469,19 +15387,10 @@ function PollsPage({ darkMode, polls }) {
         {displayPolls.map((p) => {
           const total = (counts[p.id] || []).reduce((a, b) => a + b, 0);
           const hasVoted = userVotes[p.id] !== undefined;
-          const isArchived = p.status === "archived";
+          const isArchived = pollClosed(p);
           const showResults = hasVoted || isArchived;
-          const isCollapsing = collapsingPolls.has(p.id);
-
           return (
-            <Card
-              key={p.id}
-              darkMode={darkMode}
-              className={classNames(
-                "transition-opacity duration-[1500ms]",
-                isCollapsing && "opacity-0"
-              )}
-            >
+            <Card key={p.id} darkMode={darkMode}>
               <div className="flex items-start justify-between gap-3 mb-2">
                 <div className="font-extrabold">{p.title}</div>
                 {isArchived && (
@@ -17532,8 +15441,10 @@ function PollsPage({ darkMode, polls }) {
                   return (
                     <button
                       key={idx}
-                      onClick={() => !isArchived && vote(p.id, idx)}
-                      disabled={isArchived}
+                      onClick={async () => {
+                        if (!isArchived && await vote(p.id, idx) && !hasVoted) setTab("voted");
+                      }}
+                      disabled={isArchived || pending}
                       className={classNames(
                         "w-full text-left p-3 rounded-2xl border e3d-card relative overflow-hidden",
                         chosen
@@ -17744,11 +15655,6 @@ function FreePlayersPage({ darkMode, freeAgents }) {
 /* =========================================
    UTIL: recent matches for team
    ========================================= */
-function getTeamRecentMatches(team, matches) {
-  const list = matches.filter((m) => m.home === team || m.away === team);
-  list.sort((a, b) => b.round - a.round);
-  return list.slice(0, 6);
-}
 
 function teamScheduleSortKey(item, mode = "asc") {
   const fallbackDate = mode === "asc" ? "9999-12-31" : "0000-01-01";
@@ -18140,9 +16046,9 @@ function UpcomingMatchDetails({
     const cap = captainOf(team);
 
     return (
-      <Card darkMode={darkMode} className="p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      <Card darkMode={darkMode} className="min-w-0 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 max-w-full">
             <TeamLogo
               team={team}
               darkMode={darkMode}
@@ -18168,7 +16074,7 @@ function UpcomingMatchDetails({
             </div>
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex shrink-0 flex-wrap gap-2">
             {formOf(team).length ? (
               formOf(team).map((item, i) => (
                 <FormDot
@@ -18262,26 +16168,26 @@ function UpcomingMatchDetails({
       )}
 
       <Card darkMode={darkMode}>
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,110px)_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:gap-3">
+          <div className="flex min-w-0 flex-col items-center gap-2 sm:flex-row sm:justify-start">
             <TeamLogo
               team={home}
               darkMode={darkMode}
-              size={56}
+              size={48}
               onClick={() => openTeam(home)}
             />
-            <div className="font-extrabold text-lg">
+            <div className="min-w-0 max-w-full break-words text-center font-extrabold text-sm sm:text-left sm:text-lg">
               <TeamLink
                 team={displayTeamName(home)}
                 onClick={() => openTeam(home)}
-                className="e3d-link"
+                className="e3d-link max-w-full !whitespace-normal break-words"
               />
             </div>
           </div>
 
           <div
             className={classNames(
-              "px-5 py-2 rounded-2xl border font-black text-sm e3d-pill",
+              "min-w-0 px-2 py-2 sm:px-5 rounded-2xl border font-black text-center text-xs sm:text-sm e3d-pill",
               darkMode
                 ? "bg-white/5 border-white/10"
                 : "bg-black/5 border-black/10"
@@ -18292,20 +16198,20 @@ function UpcomingMatchDetails({
               : [fixture.date || "Termin do ustalenia", fixture.time || ""].filter(Boolean).join(" ")}
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="font-extrabold text-lg text-right">
-              <TeamLink
-                team={displayTeamName(away)}
-                onClick={() => openTeam(away)}
-                className="e3d-link"
-              />
-            </div>
+          <div className="flex min-w-0 flex-col items-center gap-2 sm:flex-row-reverse sm:justify-start">
             <TeamLogo
               team={away}
               darkMode={darkMode}
-              size={56}
+              size={48}
               onClick={() => openTeam(away)}
             />
+            <div className="min-w-0 max-w-full break-words text-center font-extrabold text-sm sm:text-right sm:text-lg">
+              <TeamLink
+                team={displayTeamName(away)}
+                onClick={() => openTeam(away)}
+                className="e3d-link max-w-full !whitespace-normal break-words"
+              />
+            </div>
           </div>
         </div>
 
@@ -18327,7 +16233,7 @@ function UpcomingMatchDetails({
         </div>
       </Card>
 
-      <div className="grid lg:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         {renderTeamBox(home)}
         {renderTeamBox(away)}
       </div>

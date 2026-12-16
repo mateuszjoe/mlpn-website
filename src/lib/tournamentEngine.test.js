@@ -16,14 +16,17 @@ const groupFixture = matches => ({ id: "small-demo", isDemo: true, rules: { poin
   groups: [{ id: "A", teamIds: ["A", "B", "C", "D"] }], teams: ["A", "B", "C", "D"].map(team), matches });
 
 describe("tournament fixtures and group tables", () => {
-  test("does not fabricate entries, rules or fixtures for the announced Halinów tournament", () => {
+  test("lists the full printed draw without assuming scoring rules or playing time", () => {
     const tournament = tournamentCatalog.find(item => item.slug === "halinow-2026");
     expect(tournament.date).toBe("2026-12-20");
     expect(tournament.location).toBe("Halinów");
     expect(tournament.isDemo).toBe(false);
-    expect(tournament.groups).toEqual([]);
-    expect(tournament.teams).toEqual([]);
-    expect(tournament.matches).toEqual([]);
+    expect(tournament.groups.map(group => group.teamIds.length)).toEqual([5, 5, 6, 6, 0, 0]);
+    expect(tournament.teams).toHaveLength(22);
+    expect(tournament.matches).toHaveLength(66);
+    expect(tournament.schedulePartial).toBe(false);
+    expect(tournament.matchMinutes).toBeUndefined();
+    expect(tournament.rulesConfirmed).toBe(false);
     expect(tournament.rules).toEqual({});
   });
 

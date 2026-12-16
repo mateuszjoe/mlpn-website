@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { supabase } from "../../lib/supabase";
+import { buildSeasonDraft, createSeasonSchedule, changePairings, swapDraftSlots, saveSeason } from "./utils/seasonDraft";
 import { logoByTeam } from "../../data/mockData";
 import AdminFormField from "./components/AdminFormField";
 import {
@@ -8,7 +9,6 @@ import {
   Users, Search, UserPlus, UserMinus, Undo2,
 } from "lucide-react";
 import {
-  buildSafeRegenerationBatches,
   buildRegenerationPlan,
   formatLockedRounds,
 } from "./utils/scheduleRegeneration";
@@ -25,6 +25,23 @@ import {
   assignMatchesToAllowedSlots,
   getDayKeyFromDate,
 } from "./utils/scheduleAssignment";
+
+async function readRows(query) {
+  const { data, error } = await query;
+  if (error) throw error;
+  if (!data) throw new Error("Brak danych sezonu.");
+  return data;
+}
+
+async function readPages(createQuery) {
+  const rows = [];
+  const pageSize = 500;
+  while (true) {
+    const page = await readRows(createQuery().range(rows.length, rows.length + pageSize - 1));
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
 
 // ── Helpers ──
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -254,7 +271,7 @@ export default function AdminSeasonWizard({ darkMode }) {
   // ── Krok 7-9: Generowanie ──
   const [generating, setGenerating] = useState(false);
   const [genLog, setGenLog] = useState([]);
-  const [createdSeasonId, setCreatedSeasonId] = useState(null);
+  const [rosterError, setRosterError] = useState("");
   const [previewMatches, setPreviewMatches] = useState([]);
   const [previewLeague, setPreviewLeague] = useState("");
   const [selectedSwapMatch, setSelectedSwapMatch] = useState(null);
@@ -262,9 +279,10 @@ export default function AdminSeasonWizard({ darkMode }) {
   const [publishing, setPublishing] = useState(false);
 
   // ── Tryb edycji istniejącego sezonu ──
-  const [editSeasonId, setEditSeasonId] = useState(null);
+  const [editSeason, setEditSeason] = useState(null);
+  const editSeasonId = editSeason?.id || null;
   const [existingSeasons, setExistingSeasons] = useState([]);
-  const [editHasResults, setEditHasResults] = useState(false);
+  const [loadingSeason, setLoadingSeason] = useState(false);
 
   // ── Style ──
   const card = darkMode ? "bg-white/5 border-white/10" : "bg-white border-gray-200";
@@ -274,11 +292,17 @@ export default function AdminSeasonWizard({ darkMode }) {
 
   // ── Load teams + leagues ──
   const loadBase = useCallback(async () => {
-    const [{ data: t }, { data: l }, { data: es }] = await Promise.all([
-      supabase.from("teams").select("id, name, abbreviation, is_active, logo_url").order("name"),
-      supabase.from("leagues").select("*").order("display_order"),
-      supabase.from("seasons").select("*").order("year", { ascending: false }),
-    ]);
+    let t, l, es;
+    try {
+      [t, l, es] = await Promise.all([
+        readRows(supabase.from("teams").select("id, name, abbreviation, is_active, logo_url").order("name")),
+        readRows(supabase.from("leagues").select("*").order("display_order")),
+        readRows(supabase.from("seasons").select("*").order("year", { ascending: false })),
+      ]);
+    } catch (error) {
+      addToast("error", error.message);
+      return;
+    }
     const allTeamRows = t || [];
     const logoFallbackMap = buildTeamLogoFallbackMap(allTeamRows);
     const activeTeams = allTeamRows
@@ -301,20 +325,33 @@ export default function AdminSeasonWizard({ darkMode }) {
       };
     }
     setLeagueRules(lr);
-  }, []);
+  }, [addToast]);
 
   useEffect(() => { loadBase(); }, [loadBase]);
 
   const loadExistingSeason = async (seasonId) => {
-    const { data: season } = await supabase.from("seasons").select("*").eq("id", seasonId).single();
-    if (!season) { addToast("error", "Nie znaleziono sezonu"); return; }
-
-    setEditSeasonId(seasonId);
-    setTeamDayRules({});
-    setScheduleGuidelinesNotes("");
+    setLoadingSeason(true);
+    let season, sl, st, matches;
+    try {
+      [season, sl, st, matches] = await Promise.all([
+        readRows(supabase.from("seasons").select("*").eq("id", seasonId).single()),
+        readRows(supabase.from("season_leagues").select("*").eq("season_id", seasonId)),
+        readRows(supabase.from("season_teams").select("team_id, league_id").eq("season_id", seasonId)),
+        readRows(supabase.from("matches").select("match_date, match_time, status")
+          .eq("season_id", seasonId).order("match_date")),
+      ]);
+      if (season.status !== "planned" || season.is_current || matches.some(m => m.status !== "scheduled")) {
+        throw new Error("Edytować można tylko planowany sezon bez rozpoczętych meczów.");
+      }
+    } catch (error) {
+      addToast("error", error.message);
+      return;
+    } finally {
+      setLoadingSeason(false);
+    }
+    resetWizard();
+    setEditSeason(season);
     setSeasonForm({ year: season.year, name: season.name, start_date: season.start_date || "" });
-
-    const { data: sl } = await supabase.from("season_leagues").select("*").eq("season_id", seasonId);
     if (sl?.length) {
       const first = sl[0];
       setRules({
@@ -327,16 +364,12 @@ export default function AdminSeasonWizard({ darkMode }) {
       setLeagueRules(lr);
     }
 
-    const { data: st } = await supabase.from("season_teams").select("team_id, league_id").eq("season_id", seasonId);
     if (st?.length) {
       const ta = {};
       for (const s of st) ta[s.team_id] = s.league_id;
       setTeamAssignments(ta);
     }
 
-    const { data: matches } = await supabase.from("matches")
-      .select("match_date, match_time").eq("season_id", seasonId)
-      .not("match_date", "is", null).order("match_date");
     if (matches?.length) {
       const saturdays = new Set();
       for (const m of matches) {
@@ -362,11 +395,6 @@ export default function AdminSeasonWizard({ darkMode }) {
       if (eMon !== "23:59") setMonStart(eMon);
     }
 
-    const { count } = await supabase.from("matches")
-      .select("*", { count: "exact", head: true })
-      .eq("season_id", seasonId).not("status", "eq", "scheduled");
-    setEditHasResults((count || 0) > 0);
-
     const sd = season.start_date || matches?.[0]?.match_date;
     if (sd) { const d = new Date(sd); setCalMonth({ year: d.getFullYear(), month: d.getMonth() }); }
 
@@ -374,13 +402,13 @@ export default function AdminSeasonWizard({ darkMode }) {
   };
 
   const resetWizard = () => {
-    setEditSeasonId(null); setEditHasResults(false);
+    setEditSeason(null); setRosterError("");
     setSeasonForm({ year: new Date().getFullYear() + 1, name: "", start_date: "" });
     setTeamAssignments({}); setMatchWeekends([]); setStep(1);
     setTeamDayRules({});
     setScheduleGuidelinesNotes("");
     setRosterDraft({}); setActiveRosterTeamIdx(0);
-    setCreatedSeasonId(null); setGenLog([]); setPreviewMatches([]);
+    setGenLog([]); setPreviewMatches([]); setSelectedSwapMatch(null);
     setSatSlots([]); setSunSlots([]); setMonSlots([]);
   };
 
@@ -513,13 +541,18 @@ export default function AdminSeasonWizard({ darkMode }) {
   }, []);
 
   const importTeams = async () => {
-    const { data: s } = await supabase.from("seasons").select("id, year").lt("year", parseInt(seasonForm.year)).order("year", { ascending: false }).limit(1);
-    if (!s?.length) { addToast("error", "Brak poprzedniego sezonu"); return; }
-    const { data: pt } = await supabase.from("season_teams").select("team_id, league_id").eq("season_id", s[0].id);
-    if (!pt?.length) { addToast("error", "Brak drużyn"); return; }
-    const m = {}; for (const p of pt) m[p.team_id] = p.league_id;
-    setTeamAssignments(m);
-    addToast("success", `Import ${pt.length} drużyn`);
+    try {
+      const [previous] = await readRows(supabase.from("seasons").select("id, year")
+        .lt("year", Number(seasonForm.year)).order("year", { ascending: false }).limit(1));
+      if (!previous) throw new Error("Brak poprzedniego sezonu");
+      const teams = await readRows(supabase.from("season_teams").select("team_id, league_id")
+        .eq("season_id", previous.id).is("left_round", null));
+      if (!teams.length) throw new Error("Brak drużyn");
+      setTeamAssignments(Object.fromEntries(teams.map(team => [team.team_id, team.league_id])));
+      addToast("success", `Import ${teams.length} drużyn`);
+    } catch (error) {
+      addToast("error", error.message);
+    }
   };
 
   // ═══ KROK 4: Składy ═══
@@ -542,54 +575,39 @@ export default function AdminSeasonWizard({ darkMode }) {
   }, [teamAssignments, allTeams, leagues]);
 
   const loadRosterDraft = useCallback(async () => {
-    if (Object.keys(rosterDraft).length > 0 || assignedTeamIds.length === 0) return;
+    const missing = assignedTeamIds.filter(id => !rosterDraft[id]);
+    if (!missing.length) return;
     setRosterLoading(true);
+    setRosterError("");
     try {
-      // Znajdź poprzedni sezon
-      const { data: prevSeasons } = await supabase.from("seasons")
-        .select("id, year").lt("year", parseInt(seasonForm.year))
-        .order("year", { ascending: false }).limit(1);
-      const prevSid = prevSeasons?.[0]?.id;
+      const sourceSeasonId = editSeasonId || (await readRows(supabase.from("seasons")
+        .select("id, year").lt("year", Number(seasonForm.year))
+        .order("year", { ascending: false }).limit(1)))[0]?.id;
+      const [players, entries] = await Promise.all([
+        readPages(() => supabase.from("players").select("id, first_name, last_name").order("last_name").order("id")),
+        sourceSeasonId ? readPages(() => supabase.from("team_players")
+          .select("id, team_id, player_id, joined_date, shirt_number, is_captain, players(id, first_name, last_name, position)")
+          .eq("season_id", sourceSeasonId).in("team_id", missing).is("left_date", null).order("id")) : [],
+      ]);
       const draft = {};
-
-      if (prevSid) {
-        // Pobierz aktywnych graczy z poprzedniego sezonu
-        const { data: tp } = await supabase.from("team_players")
-          .select("id, team_id, player_id, position, shirt_number, is_captain, players(id, first_name, last_name)")
-          .eq("season_id", prevSid).is("left_date", null);
-
-        for (const tid of assignedTeamIds) {
-          const teamPlayers = (tp || []).filter(p => p.team_id === tid).map(p => ({
-            player_id: p.player_id,
-            display_name: `${p.players?.first_name || ""} ${p.players?.last_name || ""}`.trim(),
-            position: p.position,
-            shirt_number: p.shirt_number,
-            is_captain: p.is_captain,
-            source_tp_id: p.id,
-          }));
-          draft[tid] = { kept: teamPlayers, released: [], added: [] };
-        }
-      } else {
-        for (const tid of assignedTeamIds) draft[tid] = { kept: [], released: [], added: [] };
+      for (const id of missing) {
+        const kept = entries.filter(row => row.team_id === id).map(row => ({
+          player_id: row.player_id,
+          display_name: `${row.players?.first_name || ""} ${row.players?.last_name || ""}`.trim(),
+          position: row.players?.position,
+          joined_date: editSeasonId ? row.joined_date : null,
+          shirt_number: row.shirt_number, is_captain: row.is_captain, source_tp_id: row.id,
+        }));
+        draft[id] = { kept, released: [], added: [] };
       }
-
-      // Inicjalizuj brakujące drużyny (nowe, bez historii)
-      for (const tid of assignedTeamIds) {
-        if (!draft[tid]) draft[tid] = { kept: [], released: [], added: [] };
-      }
-
-      setRosterDraft(draft);
-
-      // Pobierz wszystkich graczy do modala powołań
-      const { data: ap } = await supabase.from("players")
-        .select("id, first_name, last_name").order("last_name");
-      setAllPlayersForCallUp(ap || []);
-    } catch (err) {
-      addToast("error", "Błąd ładowania kadr: " + err.message);
+      setRosterDraft(prev => ({ ...prev, ...draft }));
+      setAllPlayersForCallUp(players);
+    } catch (error) {
+      setRosterError("Nie udało się wczytać kadr. " + error.message);
     } finally {
       setRosterLoading(false);
     }
-  }, [rosterDraft, assignedTeamIds, seasonForm.year, addToast]);
+  }, [rosterDraft, assignedTeamIds, seasonForm.year, editSeasonId]);
 
   useEffect(() => { if (step === 4) loadRosterDraft(); }, [step, loadRosterDraft]);
 
@@ -762,276 +780,33 @@ export default function AdminSeasonWizard({ darkMode }) {
   const allTilesAssigned = leagues.every(l => tilesUsed(l.id) >= tilesNeeded(l.id));
 
   // ═══ KROK 7: Generowanie ═══
-  const generateSeason = async () => {
+  const generateSeason = () => {
     setGenerating(true);
-    setGenLog(["Start..."]);
-
     try {
-      const guidelineWarnings = parsedScheduleGuidelines.warnings || [];
-      if (guidelineWarnings.length > 0) {
-        setGenLog((log) => [...log, ...guidelineWarnings.map((warning) => `UWAGA: ${warning}`)]);
+      if (assignedTeamsByLeague.length !== leagues.length || assignedTeamsFlat.length !== assignedTeamIds.length) {
+        throw new Error("Sprawdź przypisanie drużyn do lig.");
       }
-
-      let sid;
-
-      if (editSeasonId) {
-        // 1. Tryb edycji — czyszczenie starych danych
-        sid = editSeasonId;
-        setGenLog(l => [...l, "Czyszczenie starych danych..."]);
-        const { data: oldM } = await supabase.from("matches").select("id").eq("season_id", sid);
-        if (oldM?.length) {
-          await supabase.from("match_events").delete().in("match_id", oldM.map(m => m.id));
-        }
-        await supabase.from("standings").delete().eq("season_id", sid);
-        await supabase.from("matches").delete().eq("season_id", sid);
-        await supabase.from("team_players").delete().eq("season_id", sid);
-        await supabase.from("season_teams").delete().eq("season_id", sid);
-        await supabase.from("season_leagues").delete().eq("season_id", sid);
-        const { error: uErr } = await supabase.from("seasons").update({
-          year: parseInt(seasonForm.year),
-          name: seasonForm.name || `Sezon ${seasonForm.year}`,
-          start_date: seasonForm.start_date || null,
-        }).eq("id", sid);
-        if (uErr) throw new Error("Sezon: " + uErr.message);
-        setGenLog(l => [...l, "Sezon zaktualizowany"]);
-      } else {
-        // 1. Nowy sezon
-        setGenLog(l => [...l, "Tworzenie sezonu..."]);
-        const { data: season, error: sErr } = await supabase.from("seasons").insert({
-          year: parseInt(seasonForm.year),
-          name: seasonForm.name || `Sezon ${seasonForm.year}`,
-          status: "planned", is_current: false,
-          start_date: seasonForm.start_date || null, end_date: null,
-        }).select().single();
-        if (sErr) throw new Error("Sezon: " + sErr.message);
-        sid = season.id;
-      }
-      setCreatedSeasonId(sid);
-
-      // 2. Utwórz season_leagues
-      setGenLog(l => [...l, "Tworzenie lig..."]);
-      const slEntries = leagues.map(lg => ({
-        season_id: sid, league_id: lg.id,
-        points_win: rules.points_win, points_draw: rules.points_draw, points_loss: rules.points_loss,
-        walkover_goals_winner: rules.walkover_goals_winner, walkover_goals_loser: rules.walkover_goals_loser,
-        walkover_points_winner: rules.points_win,
-        promotion_spots: leagueRules[lg.id]?.promotion_spots ?? 0,
-        relegation_spots: leagueRules[lg.id]?.relegation_spots ?? 0,
-        yellow_card_suspension_threshold: rules.yellow_card_suspension_threshold,
-      }));
-      const { error: slErr } = await supabase.from("season_leagues").insert(slEntries);
-      if (slErr) throw new Error("Ligi: " + slErr.message);
-
-      // 3. Przypisz drużyny
-      setGenLog(l => [...l, "Przypisywanie drużyn..."]);
-      const stEntries = Object.entries(teamAssignments).map(([tid, lid]) => ({
-        season_id: sid, league_id: lid, team_id: tid,
-      }));
-      const { error: stErr } = await supabase.from("season_teams").insert(stEntries);
-      if (stErr) throw new Error("Drużyny: " + stErr.message);
-
-      // 3b. Aplikuj składy z rosterDraft
-      if (Object.keys(rosterDraft).length > 0) {
-        setGenLog(l => [...l, "Zapisywanie kadr..."]);
-        let tpInserted = 0;
-        for (const [teamId, data] of Object.entries(rosterDraft)) {
-          const leagueId = teamAssignments[teamId];
-          if (!leagueId) continue;
-          // Aktywni = kept + added
-          const activePlayers = [...data.kept, ...data.added];
-          if (activePlayers.length === 0) continue;
-          const tpEntries = activePlayers.map(p => ({
-            season_id: sid, league_id: leagueId, team_id: teamId,
-            player_id: p.player_id, position: p.position,
-            shirt_number: p.shirt_number, is_captain: p.is_captain || false,
-          }));
-          const { error: tpErr } = await supabase.from("team_players").insert(tpEntries);
-          if (tpErr) setGenLog(l => [...l, `  Kadra błąd: ${tpErr.message}`]);
-          else tpInserted += tpEntries.length;
-        }
-        setGenLog(l => [...l, `  ${tpInserted} zawodników przypisanych`]);
-      }
-
-      // 4. Generuj round-robin
-      const firstDate = matchWeekends[0] || seasonForm.start_date || fmtDate(new Date());
-      for (const league of leagues) {
-        const count = tpl(league.id);
-        if (count < 2) continue;
-        setGenLog(l => [...l, `Generowanie ${league.name} (${count} drużyn)...`]);
-        const { data, error } = await supabase.rpc("generate_round_robin", {
-          p_season_id: sid, p_league_id: league.id, p_start_date: firstDate,
-        });
-        if (error) throw new Error(`${league.name}: ${error.message}`);
-        setGenLog(l => [...l, `  ${data?.matches_created || 0} meczów`]);
-
-        await supabase.rpc("initialize_standings", { p_season_id: sid, p_league_id: league.id });
-
-        const leagueGuidelines = getLeagueGuidelines(league.id);
-        const leagueGuidelineRounds = getGuidelineRounds(leagueGuidelines);
-        const totalRoundsForLeague = roundsPerRunda(count) * 2;
-        const invalidRound = leagueGuidelineRounds.find((roundNumber) => roundNumber > totalRoundsForLeague);
-        if (invalidRound) {
-          throw new Error(`${league.name}: wytyczna dotyczy kolejki ${invalidRound}, ale ta liga ma tylko ${totalRoundsForLeague} kolejek.`);
-        }
-
-        if (leagueGuidelines.blockedMatchups.length > 0) {
-          const { data: leagueMatches, error: leagueMatchesError } = await supabase
-            .from("matches")
-            .select("id, round, home_team_id, away_team_id, status, match_date, match_time")
-            .eq("season_id", sid)
-            .eq("league_id", league.id)
-            .order("round");
-
-          if (leagueMatchesError) {
-            throw new Error(`${league.name}: ${leagueMatchesError.message}`);
-          }
-
-          const plan = buildGuidelineAwarePlan(leagueMatches || [], count, leagueGuidelines);
-
-          if (plan.updates.length > 0) {
-            const { stageOne, stageTwo } = buildSafeRegenerationBatches(plan.updates, leagueMatches || []);
-
-            for (const update of stageOne) {
-              const { error: stageError } = await supabase
-                .from("matches")
-                .update(update.payload)
-                .eq("id", update.matchId);
-
-              if (stageError) {
-                throw new Error(`${league.name}: ${stageError.message}`);
-              }
-            }
-
-            for (const update of stageTwo) {
-              const { error: stageError } = await supabase
-                .from("matches")
-                .update(update.payload)
-                .eq("id", update.matchId);
-
-              if (stageError) {
-                throw new Error(`${league.name}: ${stageError.message}`);
-              }
-            }
-
-            setGenLog((log) => [...log, `  ${league.name}: dopasowano pary do wytycznych.`]);
-          }
-        }
-      }
-
-      // 5. Przypisz daty i godziny z timeline (uwzględniając rundy!)
-      setGenLog(l => [...l, "Przypisywanie dat i godzin (rundy)..."]);
-
-      // Zbuduj szablon slotów per liga z timeline (powtarza się co weekend)
-      const leagueSlotsTemplate = {};
-      for (const lg of leagues) {
-        leagueSlotsTemplate[lg.id] = [];
-        for (const slot of satSlots) {
-          if (slot.league === lg.id) leagueSlotsTemplate[lg.id].push({ dayOffset: 0, time: slot.start });
-        }
-        for (const slot of sunSlots) {
-          if (slot.league === lg.id) leagueSlotsTemplate[lg.id].push({ dayOffset: 1, time: slot.start });
-        }
-        for (const slot of monSlots) {
-          if (slot.league === lg.id) leagueSlotsTemplate[lg.id].push({ dayOffset: 2, time: slot.start });
-        }
-      }
-
-      // Dla każdej ligi: przypisz mecze z uwzględnieniem rund
-      let updateErrors = 0;
-      for (const league of leagues) {
-        const slots = leagueSlotsTemplate[league.id] || [];
-        if (slots.length === 0) continue;
-
-        const rpr = roundsPerRunda(tpl(league.id)); // kolejek w jednej rundzie
-        const totalR = rpr * 2;
-        const leagueGuidelines = getLeagueGuidelines(league.id);
-        const invalidRound = getGuidelineRounds(leagueGuidelines).find((roundNumber) => roundNumber > totalR);
-        if (invalidRound) {
-          throw new Error(`${league.name}: wytyczna dotyczy kolejki ${invalidRound}, ale ta liga ma tylko ${totalR} kolejek.`);
-        }
-
-        for (let r = 1; r <= totalR; r++) {
-          // Mapowanie: kolejka → indeks weekendu
-          // Runda 1: kolejka 1..rpr → weekend 0..rpr-1
-          // Runda 2: kolejka rpr+1..2*rpr → weekend maxRPR..maxRPR+rpr-1
-          const wkndIdx = r <= rpr ? (r - 1) : (maxRPR + r - rpr - 1);
-          if (wkndIdx >= matchWeekends.length) continue;
-
-          const satStr = matchWeekends[wkndIdx];
-          const sunStr = addDaysToDateStr(satStr, 1);
-          const monStr = addDaysToDateStr(satStr, 2);
-
-          const { data: roundMatches } = await supabase.from("matches")
-            .select("id, home_team_id, away_team_id").eq("season_id", sid).eq("league_id", league.id).eq("round", r);
-          if (!roundMatches) continue;
-
-          const roundLabel = r <= rpr
-            ? `${league.name}, R1 kolejka ${r}`
-            : `${league.name}, R2 kolejka ${r - rpr}`;
-          const effectiveDayRules = buildEffectiveDayRuleMap(teamDayRules, leagueGuidelines, r);
-          const slotAssignments = assignMatchesToAllowedSlots(
-            roundMatches,
-            slots,
-            effectiveDayRules,
-            teamNames,
-            roundLabel,
-            {
-              scoreMatchSlot: (match, slot) =>
-                scoreGuidelineSlotPreference(match, slot, leagueGuidelines, r),
-            }
-          );
-
-          for (const { match, slot } of slotAssignments) {
-            const dateStr = slot.dayOffset === 0 ? satStr : slot.dayOffset === 1 ? sunStr : monStr;
-            const { error: uErr } = await supabase.from("matches").update({
-              match_date: dateStr, match_time: slot.time,
-            }).eq("id", match.id);
-            if (uErr) updateErrors++;
-          }
-        }
-
-        setGenLog(l => [...l, `  ${league.name}: R1=${rpr} kol, R2=${rpr} kol`]);
-      }
-      if (updateErrors > 0) {
-        setGenLog(l => [...l, `  UWAGA: ${updateErrors} błędów podczas przypisywania dat`]);
-      }
-
-      setGenLog(l => [...l, "Gotowe!"]);
-      addToast("success", "Sezon wygenerowany!");
+      const draft = buildSeasonDraft({
+        leagues: assignedTeamsByLeague, weekends: matchWeekends, days: [satSlots, sunSlots, monSlots],
+        teamDayRules, teamNames, getGuidelines: getLeagueGuidelines, planPairings: buildGuidelineAwarePlan,
+      });
+      setPreviewMatches(draft);
+      setPreviewLeague(leagues[0].id);
+      setSelectedSwapMatch(null);
+      setGenLog([]);
       setStep(8);
-      await loadPreview(sid);
     } catch (err) {
-      setGenLog(l => [...l, `BŁĄD: ${err.message}`]);
+      setGenLog(["BŁĄD: " + err.message]);
       addToast("error", err.message);
-      // Cleanup: usuń sezon jeśli został utworzony
-      if (createdSeasonId) {
-        await supabase.from("standings").delete().eq("season_id", createdSeasonId);
-        await supabase.from("matches").delete().eq("season_id", createdSeasonId);
-        await supabase.from("team_players").delete().eq("season_id", createdSeasonId);
-        await supabase.from("season_teams").delete().eq("season_id", createdSeasonId);
-        await supabase.from("season_leagues").delete().eq("season_id", createdSeasonId);
-        if (!editSeasonId) {
-          await supabase.from("seasons").delete().eq("id", createdSeasonId);
-        }
-        setCreatedSeasonId(null);
-      }
     } finally {
       setGenerating(false);
     }
   };
 
   // ═══ KROK 8: Podgląd ═══
-  const loadPreview = async (sid) => {
-    const { data } = await supabase.from("v_matches").select("*")
-      .eq("season_id", sid || createdSeasonId)
-      .order("round").order("match_date").order("match_time");
-    setPreviewMatches(data || []);
-    if (leagues.length > 0 && !previewLeague) setPreviewLeague(leagues[0].id);
-  };
-
-  useEffect(() => { if (step === 8 && createdSeasonId) loadPreview(); }, [step, createdSeasonId]);
-
-  const filtered = previewMatches.filter(m => m.league_id === previewLeague);
+  const filtered = useMemo(() => previewMatches.filter(m => m.league_id === previewLeague)
+    .sort((a, b) => a.round - b.round || a.match_date.localeCompare(b.match_date) || a.match_time.localeCompare(b.match_time)),
+    [previewMatches, previewLeague]);
   const grouped = useMemo(() => {
     const g = {};
     for (const m of filtered) { if (!g[m.round]) g[m.round] = []; g[m.round].push(m); }
@@ -1039,7 +814,7 @@ export default function AdminSeasonWizard({ darkMode }) {
   }, [filtered]);
 
   // Swap: zamień dwa mecze (daty, godziny, runda)
-  const handleMatchClick = async (matchId) => {
+  const handleMatchClick = (matchId) => {
     if (!selectedSwapMatch) {
       setSelectedSwapMatch(matchId);
       addToast("info", "Mecz zaznaczony — kliknij inny aby zamienić pozycję");
@@ -1050,25 +825,17 @@ export default function AdminSeasonWizard({ darkMode }) {
       return;
     }
 
-    const a = previewMatches.find(m => m.id === selectedSwapMatch);
-    const b = previewMatches.find(m => m.id === matchId);
-    if (!a || !b) return;
-
-    // Zamień daty, godziny i rundy
-    await supabase.from("matches").update({
-      match_date: b.match_date, match_time: b.match_time, round: b.round,
-    }).eq("id", a.id);
-    await supabase.from("matches").update({
-      match_date: a.match_date, match_time: a.match_time, round: a.round,
-    }).eq("id", b.id);
-
+    try {
+      setPreviewMatches(swapDraftSlots(previewMatches, selectedSwapMatch, matchId));
+      addToast("success", "Mecze zamienione");
+    } catch (err) {
+      addToast("error", err.message);
+    }
     setSelectedSwapMatch(null);
-    await loadPreview();
-    addToast("success", "Mecze zamienione");
   };
 
-  const regeneratePreviewLeagueSchedule = async () => {
-    if (!createdSeasonId || !previewLeague) return;
+  const regeneratePreviewLeagueSchedule = () => {
+    if (!previewLeague) return;
 
     const leagueMatches = previewMatches.filter((match) => match.league_id === previewLeague);
     const teamCount = tpl(previewLeague);
@@ -1173,37 +940,8 @@ export default function AdminSeasonWizard({ darkMode }) {
         }
       }
 
-      if (plan.cleanupMatchIds.length) {
-        await supabase.from("match_events").delete().in("match_id", plan.cleanupMatchIds);
-        await supabase.from("match_lineups").delete().in("match_id", plan.cleanupMatchIds);
-      }
-
-      const { stageOne, stageTwo } = buildSafeRegenerationBatches(updatesToApply, leagueMatches);
-
-      for (const update of stageOne) {
-        const { error } = await supabase
-          .from("matches")
-          .update(update.payload)
-          .eq("id", update.matchId);
-
-        if (error) {
-          throw error;
-        }
-      }
-
-      for (const update of stageTwo) {
-        const { error } = await supabase
-          .from("matches")
-          .update(update.payload)
-          .eq("id", update.matchId);
-
-        if (error) {
-          throw error;
-        }
-      }
-
+      setPreviewMatches(changePairings(previewMatches, updatesToApply));
       setSelectedSwapMatch(null);
-      await loadPreview(createdSeasonId);
       addToast(
         "success",
         `Przetasowano ${leagues.find((league) => league.id === previewLeague)?.name || "ligę"} w ${plan.editableRounds.length} kolejkach.`
@@ -1216,14 +954,29 @@ export default function AdminSeasonWizard({ darkMode }) {
   };
 
   // ═══ KROK 9: Publikacja ═══
-  const publish = async () => {
+  const publish = async (makeCurrent) => {
+    if (publishing) return;
     setPublishing(true);
     try {
-      await supabase.from("seasons").update({ is_current: false }).neq("id", createdSeasonId);
-      await supabase.from("seasons").update({ status: "active", is_current: true }).eq("id", createdSeasonId);
-      addToast("success", "Sezon opublikowany!");
-    } catch (err) { addToast("error", err.message); }
-    finally { setPublishing(false); }
+      const schedule = createSeasonSchedule({ leagues, leagueRules, rules, teamAssignments, rosterDraft, matches: previewMatches });
+      await saveSeason(supabase, {
+        id: editSeasonId,
+        updated_at: editSeason?.updated_at,
+        year: Number(seasonForm.year),
+        name: seasonForm.name || `Sezon ${seasonForm.year}`,
+        start_date: seasonForm.start_date || null,
+        end_date: editSeason?.end_date || null,
+        status: makeCurrent ? "active" : "planned",
+        is_current: makeCurrent,
+      }, schedule);
+      addToast("success", makeCurrent ? "Sezon opublikowany!" : "Zapisano sezon planowany.");
+      resetWizard();
+      await loadBase();
+    } catch (err) {
+      addToast("error", err.message);
+    } finally {
+      setPublishing(false);
+    }
   };
 
   // ═══ RENDER ═══
@@ -1237,7 +990,7 @@ export default function AdminSeasonWizard({ darkMode }) {
       <div className="flex flex-wrap items-center gap-1.5">
         {steps.map((s, i) => (
           <React.Fragment key={s.num}>
-            <button onClick={() => s.num < step && setStep(s.num)} disabled={s.num > step}
+            <button onClick={() => s.num < step && setStep(s.num)} disabled={s.num > step || publishing || loadingSeason || rosterLoading}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                 s.num === step ? "bg-yellow-500 text-black"
                   : s.num < step ? darkMode ? "bg-green-500/20 text-green-400" : "bg-green-100 text-green-700"
@@ -1260,7 +1013,7 @@ export default function AdminSeasonWizard({ darkMode }) {
               <h3 className="font-semibold mb-3">Edytuj istniejący sezon</h3>
               <div className="space-y-1 max-h-48 overflow-y-auto">
                 {existingSeasons.map(s => (
-                  <button key={s.id} onClick={() => loadExistingSeason(s.id)}
+                  <button key={s.id} onClick={() => loadExistingSeason(s.id)} disabled={loadingSeason || s.status !== "planned" || s.is_current}
                     className={`flex items-center justify-between w-full px-3 py-2 rounded-lg text-sm text-left transition-colors ${darkMode ? "hover:bg-white/5" : "hover:bg-gray-50"}`}>
                     <span>
                       <span className="font-medium">{s.name}</span>
@@ -1279,7 +1032,7 @@ export default function AdminSeasonWizard({ darkMode }) {
 
           {editSeasonId && (
             <div className={`mb-4 flex items-center justify-between px-3 py-2 rounded-xl text-sm ${darkMode ? "bg-blue-500/10 text-blue-300 border border-blue-500/30" : "bg-blue-50 text-blue-800 border border-blue-200"}`}>
-              <span>Edytujesz sezon. Regenerowanie usunie stare mecze i terminy.</span>
+              <span>Po zapisaniu zastąpisz terminarz i kadry tego sezonu planowanego.</span>
               <button onClick={resetWizard} className="ml-3 underline hover:no-underline text-xs">Anuluj</button>
             </div>
           )}
@@ -1293,7 +1046,7 @@ export default function AdminSeasonWizard({ darkMode }) {
             <AdminFormField label="Data startu" name="start_date" type="date" value={seasonForm.start_date}
               onChange={e => setSeasonForm(f => ({ ...f, start_date: e.target.value }))} darkMode={darkMode} />
           </div>
-          <p className={`text-xs mt-2 ${muted}`}>Sezon zostanie zapisany w bazie dopiero po pomyślnym wygenerowaniu.</p>
+          <p className={`text-xs mt-2 ${muted}`}>Do kroku 9 pracujesz na lokalnym podglądzie. Zamknięcie kreatora przed zapisem usunie niezapisane zmiany.</p>
           <div className="mt-6">
             <button onClick={() => {
               if (seasonForm.start_date) {
@@ -1301,7 +1054,7 @@ export default function AdminSeasonWizard({ darkMode }) {
                 setCalMonth({ year: d.getFullYear(), month: d.getMonth() });
               } else setCalMonth({ year: new Date().getFullYear(), month: new Date().getMonth() });
               setStep(2);
-            }} className={btnP} disabled={!seasonForm.year}>Dalej: Zasady</button>
+            }} className={btnP} disabled={!seasonForm.year || loadingSeason || !leagues.length}>Dalej: Zasady</button>
           </div>
         </div>
       )}
@@ -1572,10 +1325,15 @@ export default function AdminSeasonWizard({ darkMode }) {
             <span className={`text-sm ${muted}`}>{rosterTeams.length} drużyn</span>
           </div>
 
-          {rosterLoading ? (
+          {rosterError ? (
+            <div role="alert">
+              <p>{rosterError}</p>
+              <button onClick={loadRosterDraft} className={btnS}>Spróbuj ponownie</button>
+            </div>
+          ) : rosterLoading ? (
             <div className="flex items-center justify-center py-12 gap-3">
               <Loader2 size={24} className="animate-spin text-yellow-500" />
-              <span className={muted}>Ładowanie kadr z poprzedniego sezonu...</span>
+              <span className={muted}>Ładowanie kadr...</span>
             </div>
           ) : (
             <>
@@ -1736,14 +1494,14 @@ export default function AdminSeasonWizard({ darkMode }) {
           )}
 
           <div className="mt-6 flex gap-3">
-            <button onClick={() => setStep(3)} className={btnS}><span className="flex items-center gap-1"><ChevronLeft size={16} /> Wstecz</span></button>
+            <button onClick={() => setStep(3)} disabled={rosterLoading} className={btnS}><span className="flex items-center gap-1"><ChevronLeft size={16} /> Wstecz</span></button>
             <button onClick={() => {
               if (seasonForm.start_date) {
                 const d = new Date(seasonForm.start_date);
                 setCalMonth({ year: d.getFullYear(), month: d.getMonth() });
               } else if (!calMonth) setCalMonth({ year: new Date().getFullYear(), month: new Date().getMonth() });
               setStep(5);
-            }} className={btnP}>Dalej: Kalendarz</button>
+            }} disabled={rosterLoading || !!rosterError || assignedTeamIds.some(id => !rosterDraft[id])} className={btnP}>Dalej: Kalendarz</button>
           </div>
         </div>
       )}
@@ -2041,12 +1799,7 @@ export default function AdminSeasonWizard({ darkMode }) {
             </div>
           )}
 
-          {editSeasonId && editHasResults && (
-            <div className={`rounded-xl border p-3 mb-4 text-sm ${darkMode ? "border-red-500/30 bg-red-500/10 text-red-300" : "border-red-200 bg-red-50 text-red-800"}`}>
-              <strong>Uwaga:</strong> Ten sezon ma rozegrane mecze z wynikami. Regenerowanie usunie WSZYSTKIE wyniki i zdarzenia meczówe!
-            </div>
-          )}
-
+          <p className={`text-sm mb-3 ${muted}`}>Generowanie tworzy podgląd. Zapiszesz go w ostatnim kroku.</p>
           <button onClick={generateSeason} disabled={generating}
             className="px-8 py-4 rounded-2xl bg-gradient-to-r from-yellow-500 to-orange-500 text-black font-black text-lg hover:from-yellow-400 hover:to-orange-400 transition-all disabled:opacity-40 flex items-center gap-3">
             {generating ? <><Loader2 size={24} className="animate-spin" /> Generowanie...</> : <><Sparkles size={24} /> {editSeasonId ? "REGENERUJ SEZON" : "GENERUJ SEZON"}</>}
@@ -2107,9 +1860,9 @@ export default function AdminSeasonWizard({ darkMode }) {
                                 : darkMode ? "hover:bg-white/5 cursor-pointer" : "hover:bg-gray-50 cursor-pointer"
                           }`}>
                           <div className="flex-1 flex items-center gap-2 min-w-0">
-                            <span className="font-medium text-right w-28 truncate">{m.home_team_name}</span>
+                            <span className="font-medium text-right w-28 truncate">{teamNames.get(m.home_team_id)}</span>
                             <span className={`text-xs ${muted}`}>vs</span>
-                            <span className="font-medium w-28 truncate">{m.away_team_name}</span>
+                            <span className="font-medium w-28 truncate">{teamNames.get(m.away_team_id)}</span>
                           </div>
                           <span className={`text-xs ${muted}`}>{m.match_date || "—"}</span>
                           <span className={`text-xs ${muted}`}>{(m.match_time || "—").slice(0, 5)}</span>
@@ -2124,7 +1877,7 @@ export default function AdminSeasonWizard({ darkMode }) {
           )}
 
           <div className="mt-6 flex gap-3">
-            <button onClick={() => setStep(9)} className={btnP}>Dalej: Publikuj</button>
+            <button onClick={() => setStep(9)} className={btnP}>Dalej: Zapisz lub opublikuj</button>
           </div>
         </div>
       )}
@@ -2132,7 +1885,7 @@ export default function AdminSeasonWizard({ darkMode }) {
       {/* ═══ KROK 9: PUBLIKACJA ═══ */}
       {step === 9 && (
         <div className={`rounded-2xl border p-6 ${card}`}>
-          <h2 className="text-xl font-bold mb-4">Publikuj sezon</h2>
+          <h2 className="text-xl font-bold mb-4">Zapisz lub opublikuj sezon</h2>
           <div className={`rounded-xl border p-6 text-center mb-6 ${darkMode ? "border-white/10" : "border-gray-200"}`}>
             <div className="text-4xl mb-3">🏆</div>
             <h3 className="text-lg font-bold mb-2">{seasonForm.name || `Sezon ${seasonForm.year}`}</h3>
@@ -2143,14 +1896,16 @@ export default function AdminSeasonWizard({ darkMode }) {
           </div>
           <div className={`rounded-xl border p-4 mb-6 ${darkMode ? "border-yellow-500/20 bg-yellow-500/5" : "border-yellow-200 bg-yellow-50"}`}>
             <p className={`text-sm ${darkMode ? "text-yellow-300" : "text-yellow-800"}`}>
-              Sezon stanie się <strong>aktywny</strong> i <strong>bieżący</strong>.
+              {editSeasonId && "Zapis lub publikacja zastąpi dotychczasowe kadry i terminarz. "}
+              Publikacja ustawi sezon jako <strong>aktywny i bieżący</strong>. Zapis jako planowany pozostawi bieżący sezon bez zmian.
             </p>
           </div>
-          <div className="flex gap-3">
-            <button onClick={() => setStep(8)} className={btnS}><span className="flex items-center gap-1"><ChevronLeft size={16} /> Podgląd</span></button>
-            <button onClick={publish} disabled={publishing}
+          <div className="flex flex-wrap gap-3">
+            <button onClick={() => setStep(8)} disabled={publishing} className={btnS}><span className="flex items-center gap-1"><ChevronLeft size={16} /> Podgląd</span></button>
+            <button onClick={() => publish(false)} disabled={publishing} className={btnS}>Zapisz jako planowany</button>
+            <button onClick={() => publish(true)} disabled={publishing}
               className="px-8 py-4 rounded-2xl bg-gradient-to-r from-green-500 to-emerald-500 text-white font-black text-lg hover:from-green-400 hover:to-emerald-400 disabled:opacity-40 flex items-center gap-3">
-              {publishing ? <><Loader2 size={24} className="animate-spin" /> Publikowanie...</> : <><Rocket size={24} /> PUBLIKUJ SEZON</>}
+              {publishing ? <><Loader2 size={24} className="animate-spin" /> Zapisywanie...</> : <><Rocket size={24} /> PUBLIKUJ SEZON</>}
             </button>
           </div>
         </div>

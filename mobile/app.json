@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "MLPN Test",
+    "slug": "mlpn-mobile",
+    "version": "0.1.0",
+    "scheme": "mlpn-test",
+    "icon": "./assets/mlpn-on-dark.png",
+    "platforms": ["android", "ios", "web"],
+    "ios": { "bundleIdentifier": "pl.mlpn.mobile.test" },
+    "android": {
+      "package": "pl.mlpn.mobile.test",
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "web": { "bundler": "metro" },
+    "plugins": ["expo-secure-store", "expo-web-browser"]
+  }
+}

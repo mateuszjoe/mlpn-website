@@ -1,4 +1,8 @@
 import { publicSupabase } from '../lib/supabase';
+import { createReadOnlyPreviewFetch, IS_REVIEW_PREVIEW } from '../lib/readOnlyPreview';
+import { fetchPlayerAppearances } from './playerAppearancesService';
+import { reconcilePlayerCareer, RECORDED_STATS_SEASON } from '../lib/playerAppearances';
+import { IS_SIMULATION, SIMULATION_DATE, simulationDateKey } from '../lib/reviewSimulation';
 
 // Drużyny-atrapy (rezerwacje miejsc, pauzy) - filtrowane z wyników
 const PLACEHOLDER_TEAMS = ['przerwa', '-przerwa-', 'xxx', 'wolne miejsce', 'wolne miejsce ii'];
@@ -81,7 +85,10 @@ export async function fetchSeasons() {
 
   // Bezpośredni fetch (bypass publicSupabase-js klienta)
   const url = `${SUPABASE_URL}/rest/v1/seasons?select=id,year,name,status,is_current&order=year.asc`;
-  const resp = await fetch(url, {
+  const fetchPublic = IS_REVIEW_PREVIEW
+    ? createReadOnlyPreviewFetch({ supabaseUrl: SUPABASE_URL, anonKey: SUPABASE_KEY })
+    : fetch;
+  const resp = await fetchPublic(url, {
     headers: {
       'apikey': SUPABASE_KEY,
       'Authorization': `Bearer ${SUPABASE_KEY}`,
@@ -109,7 +116,7 @@ export async function fetchSeasonConfig(seasonYear) {
   // Zawsze obliczaj z rzeczywistych meczów (season_leagues bywa nieaktualne)
   const { data: matchStats, error: matchStatsError } = await publicSupabase
     .from('v_matches')
-    .select('round, status, match_date, league_code')
+    .select('round, status, match_date, match_time, league_code')
     .eq('season_year', seasonYear);
 
   if (matchStatsError) throw matchStatsError;
@@ -148,27 +155,18 @@ export async function fetchSeasonConfig(seasonYear) {
   }
 
   // ── Oblicz bieżącą kolejkę na podstawie daty ──
-  const today = new Date().toISOString().slice(0, 10);
+  const today = simulationDateKey();
   let currentRound;
 
   if (season.status === 'completed') {
     currentRound = maxCompleted;
   } else {
-    const roundDates = {};
-    for (const m of matchStats) {
-      if (!roundDates[m.round]) roundDates[m.round] = { min: m.match_date, max: m.match_date };
-      if (m.match_date && m.match_date < roundDates[m.round].min) roundDates[m.round].min = m.match_date;
-      if (m.match_date && m.match_date > roundDates[m.round].max) roundDates[m.round].max = m.match_date;
-    }
-
-    currentRound = maxCompleted + 1;
-    for (let r = 1; r <= maxRound; r++) {
-      const rd = roundDates[r];
-      if (rd && rd.max >= today) {
-        currentRound = r;
-        break;
-      }
-    }
+    // A postponed spring match must not move the autumn calendar back to round7.
+    const next = matchStats.filter(match => ['scheduled', 'live'].includes(match.status)
+      && match.match_date && match.match_date >= today)
+      .sort((a, b) => `${a.match_date} ${a.match_time || '23:59'}`.localeCompare(`${b.match_date} ${b.match_time || '23:59'}`)
+        || Number(a.round) - Number(b.round))[0];
+    currentRound = next?.round || maxCompleted + 1;
     currentRound = Math.min(currentRound, maxRound);
   }
 
@@ -280,11 +278,22 @@ export async function fetchStandings(seasonYear) {
 // MECZE (fixtures + matches)
 // ============================================================
 
-export async function fetchAllMatches(seasonYear) {
-  const { data, error } = await publicSupabase
+export function fetchAllMatches(seasonYear) {
+  return fetchSeasonMatches(seasonYear, false);
+}
+
+export async function fetchLiveMatches(seasonYear) {
+  const { fixtures } = await fetchSeasonMatches(seasonYear, true);
+  return fixtures;
+}
+
+async function fetchSeasonMatches(seasonYear, liveOnly) {
+  const query = publicSupabase
     .from('v_matches')
     .select(MATCHES_SELECT)
-    .eq('season_year', seasonYear)
+    .eq('season_year', seasonYear);
+  if (liveOnly) query.eq('status', 'live');
+  const { data, error } = await query
     .order('round')
     .order('match_date')
     .order('match_time');
@@ -305,6 +314,10 @@ export async function fetchAllMatches(seasonYear) {
 
     const fixture = {
       id: row.id,
+      season: Number(seasonYear),
+      resultConfirmed: row.status === 'completed' && [row.home_goals, row.away_goals].every(value =>
+        ['number', 'string'].includes(typeof value) && String(value).trim() !== ''
+        && Number.isInteger(Number(value)) && Number(value) >= 0),
       league: row.league_code,
       homeTeamId: row.home_team_id,
       awayTeamId: row.away_team_id,
@@ -490,56 +503,32 @@ export async function fetchTopYellow(seasonYear) {
 }
 
 export async function fetchTopRed(seasonYear) {
-  // Starsza baza może jeszcze nie mieć widoku — odczytaj wtedy statystyki bezpośrednio.
   const { data, error } = await publicSupabase
-    .from('v_top_red_cards')
-    .select('player_id, display_name, team_name, league_code, red_cards, yellow_cards')
-    .eq('season_year', seasonYear)
-    .order('red_cards', { ascending: false });
+    .from('player_season_stats')
+    .select(`
+      player_id,
+      red_cards,
+      yellow_cards,
+      players ( display_name ),
+      teams ( name ),
+      leagues ( code ),
+      seasons!inner ( year )
+    `)
+    .eq('seasons.year', seasonYear)
+    .gt('red_cards', 0)
+    .order('red_cards', { ascending: false })
+    .order('yellow_cards', { ascending: false });
 
-  if (error) {
-    console.warn('v_top_red_cards niedostępny:', error.message);
-    const { data: fallbackData, error: fallbackError } = await publicSupabase
-      .from('player_season_stats')
-      .select(`
-        player_id,
-        red_cards,
-        yellow_cards,
-        players ( display_name ),
-        teams ( name ),
-        leagues ( code ),
-        seasons!inner ( year )
-      `)
-      .eq('seasons.year', seasonYear)
-      .gt('red_cards', 0)
-      .order('red_cards', { ascending: false })
-      .order('yellow_cards', { ascending: false });
+  if (error) throw error;
 
-    if (fallbackError) {
-      console.warn('Fallback top red cards failed:', fallbackError.message);
-      throw fallbackError;
-    }
-
-    return (fallbackData || []).map(row => ({
-      playerId: row.player_id,
-      name: row.players?.display_name || '',
-      team: row.teams?.name || '',
-      league: row.leagues?.code || '',
-      red: row.red_cards || 0,
-      yellow: row.yellow_cards || 0,
-    }));
-  }
-
-  return (data || [])
-    .filter(row => Number(row.red_cards || 0) > 0)
-    .map(row => ({
-      playerId: row.player_id,
-      name: row.display_name,
-      team: row.team_name,
-      league: row.league_code,
-      red: row.red_cards || 0,
-      yellow: row.yellow_cards || 0,
-    }));
+  return (data || []).map(row => ({
+    playerId: row.player_id,
+    name: row.players?.display_name || '',
+    team: row.teams?.name || '',
+    league: row.leagues?.code || '',
+    red: row.red_cards || 0,
+    yellow: row.yellow_cards || 0,
+  }));
 }
 
 // ============================================================
@@ -573,7 +562,7 @@ export async function fetchNews() {
 export async function fetchPolls() {
   const { data: polls, error } = await publicSupabase
     .from('polls')
-    .select('id, title, status, end_date, poll_options(option_text, vote_count, display_order)')
+    .select('id, title, status, end_date, poll_options(id, option_text, vote_count, display_order)')
     .eq('is_published', true)
     .order('end_date', { ascending: false });
 
@@ -599,6 +588,8 @@ export async function fetchPolls() {
       id: poll.id,
       question: poll.title,
       title: poll.title,
+      optionIds: options.map(o => o.id),
+      endsAt: poll.end_date,
       options: options.map(o => o.option_text),
       votes: options.map(o => o.vote_count || 0),
       active: poll.status === 'active',
@@ -1010,6 +1001,7 @@ export async function fetchMatchDetails(matchId) {
 // ============================================================
 
 export async function fetchSeasonSummary(seasonYear) {
+  if (IS_SIMULATION && Number(seasonYear) >= Number(SIMULATION_DATE.slice(0, 4))) return null;
   const { data: season } = await publicSupabase
     .from('seasons')
     .select('id, status')
@@ -1232,7 +1224,7 @@ export async function fetchPlayersDirectory() {
 // ============================================================
 
 export async function fetchPlayerProfile(playerId) {
-  const [{ data: player }, { data: career }, { data: rosterRows }] = await Promise.all([
+  const [{ data: player }, { data: career }, { data: rosterRows }, recordedAppearances] = await Promise.all([
     publicSupabase
       .from('players')
       .select('id, first_name, last_name, display_name, position, birth_year, preferred_foot, photo_url, city, is_active')
@@ -1246,6 +1238,7 @@ export async function fetchPlayerProfile(playerId) {
       .from('team_players')
       .select('season_id, league_id, team_id, seasons(year), leagues(code, name), teams(name)')
       .eq('player_id', playerId),
+    fetchPlayerAppearances(playerId, RECORDED_STATS_SEASON),
   ]);
 
   const seasonLeagueKey = (row) => `${row.season_id ?? row.seasonId ?? ''}|${row.league_id ?? row.leagueId ?? ''}`;
@@ -1294,7 +1287,7 @@ export async function fetchPlayerProfile(playerId) {
 
   const leagueOrder = { '1st': 1, '2nd': 2, '3rd': 3 };
 
-  const careerRows = [...careerFromStats, ...supplementalCareer]
+  const careerRows = reconcilePlayerCareer([...careerFromStats, ...supplementalCareer], recordedAppearances)
     .sort((a, b) => {
       const seasonDiff = (b.season || 0) - (a.season || 0);
       if (seasonDiff !== 0) return seasonDiff;
@@ -1309,5 +1302,5 @@ export async function fetchPlayerProfile(playerId) {
     })
     .map(({ seasonId, leagueId, teamId, ...row }) => row);
 
-  return { player, career: careerRows };
+  return { player, career: careerRows, appearancesBySeason: { [RECORDED_STATS_SEASON]: recordedAppearances } };
 }

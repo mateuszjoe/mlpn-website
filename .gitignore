@@ -1,5 +1,7 @@
 # Dependencies
 /node_modules
+/supabase/tests/node_modules/
+/mobile/node_modules/
 
 # Environment variables (NIGDY nie commituj!)
 .env

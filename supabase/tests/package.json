@@ -1,0 +1,6 @@
+{
+  "name": "mlpn-local-database-tests",
+  "private": true,
+  "scripts": { "test": "node --test --test-concurrency=1" },
+  "devDependencies": { "@electric-sql/pglite": "0.3.14" }
+}

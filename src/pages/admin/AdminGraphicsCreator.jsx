@@ -527,6 +527,7 @@ function resolvePublicPath(path) {
   if (!path) return "";
   if (/^https?:\/\//i.test(path) || path.startsWith("data:image/")) return path;
   const base = process.env.PUBLIC_URL || "";
+  if (base && path.startsWith(base + "/")) return path;
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
@@ -575,12 +576,13 @@ function collectLogoUrls(form, matches) {
 export default function AdminGraphicsCreator({ darkMode }) {
   const canvasRef = useRef(null);
   const matchesRequestIdRef = useRef(0);
+  const standingsRequestId = useRef(0);
   const [form, setForm] = useState(loadFormDraft);
   const [seasons, setSeasons] = useState([]);
   const [matches, setMatches] = useState([]);
   const [seasonPlayers, setSeasonPlayers] = useState([]);
   const [dbSponsors, setDbSponsors] = useState([]);
-  const [standings, setStandings] = useState([]);
+  const [loadedTable, setLoadedTable] = useState(null);
   const [loading, setLoading] = useState(true);
   const [matchesLoading, setMatchesLoading] = useState(false);
   const [loadedMatchesSeasonYear, setLoadedMatchesSeasonYear] = useState("");
@@ -605,6 +607,10 @@ export default function AdminGraphicsCreator({ darkMode }) {
   const selectedLeague = useMemo(() => getLeague(form.leagueCode), [form.leagueCode]);
   const isLeagueCategory = selectedCategory.scope === "league";
   const isTableSummaryCategory = form.category === "table-summary";
+  const tableKey = `${form.seasonYear}:${form.leagueCode}`;
+  const standings = useMemo(() => isTableSummaryCategory && loadedTable?.key === tableKey ? loadedTable.rows : [],
+    [isTableSummaryCategory, loadedTable, tableKey]);
+  const tableUnavailable = isTableSummaryCategory && (standingsLoading || standings.length === 0);
   const isSeasonHonoursCategory = ["season-best-eight", "season-awards"].includes(form.category);
   const isBestEightCategory = ["best-eight", "season-best-eight"].includes(form.category);
   const isWeekendPreview = form.category === "round-preview" && form.previewScope === "weekend";
@@ -773,7 +779,8 @@ export default function AdminGraphicsCreator({ darkMode }) {
     renderedPreview?.sponsors === availableSponsorSources;
   const downloadDisabled =
     !previewIsCurrent || previewLoading || (isRoundCategory && (matchesLoading || !matchesReady)) ||
-    (isSeasonHonoursCategory && !seasonHonoursReady);
+    (isSeasonHonoursCategory && !seasonHonoursReady) ||
+    tableUnavailable;
 
   const loadReferenceData = useCallback(async () => {
     setLoading(true);
@@ -842,7 +849,11 @@ export default function AdminGraphicsCreator({ darkMode }) {
         .limit(700);
       if (requestId !== matchesRequestIdRef.current) return;
       if (error) throw error;
-      setMatches(data || []);
+      setMatches((data || []).map(match => ({
+        ...match,
+        home_team_logo: resolveTeamLogo(match.home_team_name, match.home_team_logo),
+        away_team_logo: resolveTeamLogo(match.away_team_name, match.away_team_logo),
+      })));
       setLoadedMatchesSeasonYear(String(seasonYear));
     } catch (error) {
       if (requestId !== matchesRequestIdRef.current) return;
@@ -853,8 +864,10 @@ export default function AdminGraphicsCreator({ darkMode }) {
   }, []);
 
   const loadStandings = useCallback(async (seasonYear, leagueCode) => {
+    const requestId = ++standingsRequestId.current;
+    setLoadedTable(null);
     if (!seasonYear || !leagueCode) {
-      setStandings([]);
+      setStandingsLoading(false);
       return;
     }
     setStandingsLoading(true);
@@ -870,6 +883,7 @@ export default function AdminGraphicsCreator({ darkMode }) {
 
       // Drop teams that withdrew mid-season (season_teams.left_round) — a graphic
       // shouldn't show a defunct team sitting in the table with 0 played matches.
+      if (requestId !== standingsRequestId.current) return;
       let activeRows = rows;
       if (rows.length) {
         const { season_id: seasonUuid, league_id: leagueUuid } = rows[0];
@@ -885,11 +899,15 @@ export default function AdminGraphicsCreator({ darkMode }) {
           activeRows = rows.filter((row) => !withdrawnIds.has(row.team_id));
         }
       }
-      setStandings(activeRows);
+      if (requestId === standingsRequestId.current) {
+        const rowsWithCrests = activeRows.map(row => ({ ...row, team_logo_url: resolveTeamLogo(row.team_name, row.team_logo_url) }));
+        setLoadedTable({ key: `${seasonYear}:${leagueCode}`, rows: rowsWithCrests });
+      }
     } catch (error) {
-      setAlert({ type: "error", message: error.message || "Nie udało się wczytać tabeli." });
+      if (requestId !== standingsRequestId.current) return;
+      setLoadedTable({ key: `${seasonYear}:${leagueCode}`, rows: [], failed: true });
     } finally {
-      setStandingsLoading(false);
+      if (requestId === standingsRequestId.current) setStandingsLoading(false);
     }
   }, []);
 
@@ -940,8 +958,13 @@ export default function AdminGraphicsCreator({ darkMode }) {
   }, [form.seasonYear, loadMatches]);
 
   useEffect(() => {
-    loadStandings(form.seasonYear, form.leagueCode);
-  }, [form.seasonYear, form.leagueCode, loadStandings]);
+    if (isTableSummaryCategory) loadStandings(form.seasonYear, form.leagueCode);
+    else {
+      setLoadedTable(null);
+      setStandingsLoading(false);
+    }
+    return () => { standingsRequestId.current += 1; };
+  }, [isTableSummaryCategory, form.seasonYear, form.leagueCode, loadStandings]);
 
   useEffect(() => {
     if (!isTableSummaryCategory || !tablePositions.length) return;
@@ -1027,7 +1050,7 @@ export default function AdminGraphicsCreator({ darkMode }) {
     let cancelled = false;
     async function renderPreview() {
       const canvas = canvasRef.current;
-      if (!canvas || loading || (isSeasonHonoursCategory && !seasonHonoursReady)) {
+      if (!canvas || loading || tableUnavailable || (isSeasonHonoursCategory && !seasonHonoursReady)) {
         setPreviewLoading(false);
         return;
       }
@@ -1104,7 +1127,7 @@ export default function AdminGraphicsCreator({ darkMode }) {
     return () => {
       cancelled = true;
     };
-  }, [renderForm, renderMatches, standings, availableSponsorSources, loading, isSeasonHonoursCategory, seasonHonoursReady]);
+  }, [renderForm, renderMatches, standings, availableSponsorSources, loading, tableUnavailable, isSeasonHonoursCategory, seasonHonoursReady]);
 
   const updateForm = (patch) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -1314,7 +1337,7 @@ export default function AdminGraphicsCreator({ darkMode }) {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        const selectedPeriod = isSeasonHonoursCategory
+        const selectedPeriod = isSeasonHonoursCategory || isTableSummaryCategory
           ? form.leagueCode
           : isWeekendTyper
           ? `weekend-${form.typerWeekendStart}`
@@ -2033,6 +2056,16 @@ export default function AdminGraphicsCreator({ darkMode }) {
             )}
           </div>
           <div className={`overflow-auto rounded-2xl border p-3 ${darkMode ? "border-white/10 bg-black/20" : "border-gray-200 bg-gray-100"}`}>
+            {isTableSummaryCategory && (tableUnavailable || !previewIsCurrent) && (
+              <div className={`py-16 text-center text-sm ${textMuted}`} role="status">
+                {!form.seasonYear || !form.leagueCode ? "Wybierz sezon i ligę."
+                  : standingsLoading || loadedTable?.key !== tableKey || standings.length > 0 ? "Przygotowywanie tabeli…"
+                  : loadedTable.failed ? "Nie udało się wczytać tabeli." : "Brak danych tabeli dla tej ligi i sezonu."}
+                {!standingsLoading && loadedTable?.key === tableKey && loadedTable.failed && (
+                  <button type="button" className="ml-2 underline" onClick={() => loadStandings(form.seasonYear, form.leagueCode)}>Spróbuj ponownie</button>
+                )}
+              </div>
+            )}
             {isSeasonHonoursCategory && !seasonHonoursReady && (
               <p className={`py-16 text-center text-sm ${textMuted}`} role="status">
                 {!seasonHonours ? "Wybierz sezon z zatwierdzonym podsumowaniem." : matchesLoading ? "Wczytywanie herbów drużyn…" : "Brak danych drużyn. Odśwież stronę, aby ponowić wczytywanie."}
@@ -2043,7 +2076,8 @@ export default function AdminGraphicsCreator({ darkMode }) {
               width={selectedRenderSize.width}
               height={selectedRenderSize.height}
               className="block h-auto w-full rounded-xl shadow-2xl"
-              style={{ maxHeight: "72vh", objectFit: "contain", display: isSeasonHonoursCategory && !seasonHonoursReady ? "none" : undefined }}
+              style={{ maxHeight: "72vh", objectFit: "contain", display:
+                (isSeasonHonoursCategory && !seasonHonoursReady) || (isTableSummaryCategory && (tableUnavailable || !previewIsCurrent)) ? "none" : undefined }}
             />
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">

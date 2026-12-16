@@ -34,12 +34,37 @@ let root;
 let originalImage;
 let downloadedNames;
 let fixtureMatches;
+let tableQuery;
+
+const tableRows = (league, year = 2026) => [{
+  position: 1, season_id: `season-${year}`, league_id: league, team_id: `team-${league}`,
+  team_name: { '1st': 'Al Mar Wołomin', '2nd': 'Detox', '3rd': 'FC Faworyt' }[league],
+  team_logo_url: league === '3rd' ? null : `/badges/${league}.png`,
+}];
+const queryResult = (table, filters) => ({
+  data: table === 'v_standings' ? tableRows(filters.league_code, filters.season_year) : [],
+  error: null,
+});
+function deferredResult() {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  return { pending, respond: async result => act(async () => { release(result); }) };
+}
+function expectTableBlocked() {
+  expect(host.querySelector('canvas').style.display).toBe('none');
+  expect(button('Pobierz PNG').disabled).toBe(true);
+  expect(button('Pobierz').disabled).toBe(true);
+}
+function lastTable() {
+  return drawGraphic.mock.calls[drawGraphic.mock.calls.length - 1][2].standings;
+}
 
 beforeEach(() => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   jest.clearAllMocks();
   localStorage.clear();
   fixtureMatches = matches;
+  tableQuery = jest.fn(queryResult);
   originalImage = global.Image;
   global.Image = class {
     set src(value) { this.url = value; Promise.resolve().then(() => this.onload?.()); }
@@ -57,6 +82,9 @@ beforeEach(() => {
     ["select", "order", "or", "limit", "not", "is"].forEach((method) => { query[method] = () => query; });
     query.eq = (key, value) => { filters[key] = value; return query; };
     query.then = (resolve, reject) => {
+      if (table === 'v_standings' || table === 'season_teams') {
+        return Promise.resolve(tableQuery(table, filters)).then(resolve, reject);
+      }
       const data = table === "seasons"
         ? [{ id: "season-2026", year: 2026, is_current: true }, { id: "season-2025", year: 2025 }]
         : table === "v_matches" && filters.season_year === 2026 ? fixtureMatches : [];
@@ -92,6 +120,77 @@ async function change(name, value) {
   await act(async () => Simulate.change(target, { target: { name, value } }));
 }
 function renderedForm() { return drawGraphic.mock.calls[drawGraphic.mock.calls.length - 1]?.[1]; }
+
+test('a loaded league table omits withdrawn teams and exports the selected league with the bundled crest', async () => {
+  tableQuery.mockImplementation(table => table === 'v_standings'
+    ? { data: [...tableRows('3rd'), { ...tableRows('3rd')[0], team_id: 'gone', position: 2 }], error: null }
+    : { data: [{ team_id: 'gone' }], error: null });
+  await render({ category: 'table-summary', leagueCode: '3rd' });
+  expect(lastTable()).toEqual([{ ...tableRows('3rd')[0], team_logo_url: '/fc faworyt.png' }]);
+  const images = drawGraphic.mock.calls[drawGraphic.mock.calls.length - 1][3];
+  expect(images.teamLogos.get('/fc faworyt.png')?.url).toBe('/fc faworyt.png');
+  expect(host.querySelector('canvas').style.display).not.toBe('none');
+  expect(button('Pobierz PNG').disabled).toBe(false);
+  expect(button('Pobierz').disabled).toBe(false);
+  await act(async () => Simulate.click(button('Pobierz')));
+  expect(downloadedNames).toEqual(['mlpn-table-summary-post-3rd-2026.png']);
+});
+
+test.each(['v_standings', 'season_teams'])('a slow %s response from II liga cannot overwrite III liga', async delayedTable => {
+  const delayed = deferredResult();
+  tableQuery.mockImplementation((table, filters) => table === delayedTable && (filters.league_code || filters.league_id) === '2nd'
+    ? delayed.pending : queryResult(table, filters));
+  await render({ category: 'table-summary', leagueCode: '1st' });
+  await change('leagueCode', '2nd');
+  expectTableBlocked();
+  await change('leagueCode', '3rd');
+  expect(lastTable()[0].team_name).toBe('FC Faworyt');
+  await delayed.respond(queryResult(delayedTable, { league_code: '2nd' }));
+  expect(renderedForm().leagueCode).toBe('3rd');
+  expect(lastTable()[0].team_name).toBe('FC Faworyt');
+  expect(button('Pobierz PNG').disabled).toBe(false);
+  expect(drawGraphic.mock.calls.some(([, form, data]) => form.leagueCode === '3rd' && data.standings[0]?.team_name === 'Detox')).toBe(false);
+});
+
+test('a late error for a different season cannot hide the new table', async () => {
+  const delayed = deferredResult();
+  tableQuery.mockImplementation((table, filters) => table === 'v_standings' && filters.season_year === 2026
+    ? delayed.pending : queryResult(table, filters));
+  await render({ category: 'table-summary', leagueCode: '1st' });
+  expectTableBlocked();
+  await change('seasonYear', '2025');
+  await delayed.respond({ data: null, error: { message: 'Old request failed' } });
+  expect(lastTable()[0].season_id).toBe('season-2025');
+  expect(host.textContent).not.toContain('Nie udało się wczytać tabeli');
+  expect(button('Pobierz').disabled).toBe(false);
+});
+
+test.each(['v_standings', 'season_teams'])('a %s failure blocks both downloads until a successful retry', async failTable => {
+  await render({ category: 'table-summary', leagueCode: '1st' });
+  expect(lastTable()[0].team_name).toBe('Al Mar Wołomin');
+  tableQuery.mockImplementation((table, filters) => table === failTable
+    ? { data: null, error: { message: 'Unavailable' } } : queryResult(table, filters));
+  await change('leagueCode', '2nd');
+  expectTableBlocked();
+  expect(host.textContent).toContain('Nie udało się wczytać tabeli');
+  await act(async () => Simulate.click(button('Pobierz PNG')));
+  expect(downloadedNames).toEqual([]);
+  tableQuery.mockImplementation(queryResult);
+  await act(async () => Simulate.click(button('Spróbuj ponownie')));
+  expect(lastTable()[0]).toMatchObject({ team_name: 'Detox', team_logo_url: '/badges/2nd.png' });
+  expect(host.textContent).not.toContain('Nie udało się wczytać tabeli');
+  expect(button('Pobierz PNG').disabled).toBe(false);
+});
+
+test('an empty table cannot be downloaded and does not block the other graphic templates', async () => {
+  tableQuery.mockReturnValue({ data: [], error: null });
+  await render({ category: 'table-summary', leagueCode: '3rd' });
+  expectTableBlocked();
+  expect(host.textContent).toContain('Brak danych tabeli');
+  await category('Ósemka sezonu');
+  expect(renderedForm().lineup).toHaveLength(8);
+  expect(button('Pobierz PNG').disabled).toBe(false);
+});
 
 test("renders the official eight, positions and club crests for each selected league", async () => {
   await render();

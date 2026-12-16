@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { notifyMatchDataUpdated } from "../../lib/matchDataEvents";
+import { changedMatchFields, matchEventChanges, protocolRemovalWarning, sameParticipants } from "./utils/matchProtocol";
 import { supabase } from "../../lib/supabase";
 import AdminFormField from "./components/AdminFormField";
 import AdminAlert from "./components/AdminAlert";
@@ -40,10 +41,6 @@ function uniqueIds(ids) {
   return Array.from(new Set((ids || []).filter(Boolean)));
 }
 
-function isUuid(value) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ""));
-}
-
 function isOwnGoalEvent(event) {
   return event?.event_type === "OWN_GOAL" || (event?.event_type === "GOAL" && event?.is_own_goal === true);
 }
@@ -77,16 +74,6 @@ function formatResultEditTimestamp(value) {
     dateStyle: "short",
     timeStyle: "short",
   }).format(date);
-}
-
-function isMissingActiveMatchDutyFeature(error) {
-  const message = String(error?.message || "").toLowerCase();
-  return (
-    error?.code === "42P01" ||
-    error?.code === "42883" ||
-    message.includes("active_match_assignments") ||
-    message.includes("ensure_active_match_assignment")
-  );
 }
 
 function normalizeCounterInput(value, max) {
@@ -302,161 +289,6 @@ function hasAnyPlayerStats(playerStatsForm) {
       parseCount(current.red) > 0
     );
   });
-}
-
-function buildGoalEvents(matchId, teamId, playerIds, playerStatsForm, teamLabel) {
-  const goals = [];
-  const assists = [];
-
-  for (const playerId of playerIds) {
-    const stats = playerStatsForm[playerId] || createEmptyPlayerStats();
-    const goalCount = parseCount(stats.goals);
-    const assistCount = parseCount(stats.assists);
-
-    for (let index = 0; index < goalCount; index += 1) {
-      goals.push({
-        match_id: matchId,
-        event_type: "GOAL",
-        team_id: teamId,
-        player_id: playerId,
-        assist_player_id: null,
-        minute: null,
-        is_penalty: false,
-        is_own_goal: false,
-        notes: null,
-      });
-    }
-
-    for (let index = 0; index < assistCount; index += 1) {
-      assists.push(playerId);
-    }
-  }
-
-  if (assists.length > goals.length) {
-    throw new Error(`Za duzo asyst w druzynie ${teamLabel}. Asyst nie moze byc wiecej niz goli.`);
-  }
-
-  // Use bipartite matching so a valid global assignment is found whenever one exists.
-  const goalToAssistIndex = new Array(goals.length).fill(null);
-  const assistOptions = assists.map((assistPlayerId) =>
-    goals
-      .map((goal, index) => (goal.player_id !== assistPlayerId ? index : -1))
-      .filter((index) => index !== -1)
-  );
-
-  const assistOrder = assistOptions
-    .map((options, index) => ({ index, optionsCount: options.length }))
-    .sort((a, b) => a.optionsCount - b.optionsCount || a.index - b.index);
-
-  function assignAssist(assistIndex, visitedGoals) {
-    for (const goalIndex of assistOptions[assistIndex]) {
-      if (visitedGoals[goalIndex]) continue;
-      visitedGoals[goalIndex] = true;
-
-      const currentAssistIndex = goalToAssistIndex[goalIndex];
-      if (currentAssistIndex === null || assignAssist(currentAssistIndex, visitedGoals)) {
-        goalToAssistIndex[goalIndex] = assistIndex;
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  for (const { index: assistIndex } of assistOrder) {
-    const visitedGoals = new Array(goals.length).fill(false);
-    const assigned = assignAssist(assistIndex, visitedGoals);
-    if (!assigned) {
-      throw new Error(`Nie da sie przypisac wszystkich asyst w druzynie ${teamLabel} bez asysty do wlasnego gola.`);
-    }
-  }
-
-  for (let goalIndex = 0; goalIndex < goalToAssistIndex.length; goalIndex += 1) {
-    const assistIndex = goalToAssistIndex[goalIndex];
-    if (assistIndex !== null) {
-      goals[goalIndex].assist_player_id = assists[assistIndex];
-    }
-  }
-
-  return goals;
-}
-
-function buildCardEvents(matchId, teamId, playerIds, playerStatsForm) {
-  const events = [];
-
-  for (const playerId of playerIds) {
-    const stats = playerStatsForm[playerId] || createEmptyPlayerStats();
-    const yellowCount = parseCount(stats.yellow);
-    const redCount = parseCount(stats.red);
-
-    for (let index = 0; index < yellowCount; index += 1) {
-      events.push({
-        match_id: matchId,
-        event_type: "YELLOW_CARD",
-        team_id: teamId,
-        player_id: playerId,
-        assist_player_id: null,
-        minute: null,
-        is_penalty: false,
-        is_own_goal: false,
-        notes: null,
-      });
-    }
-
-    for (let index = 0; index < redCount; index += 1) {
-      events.push({
-        match_id: matchId,
-        event_type: "RED_CARD",
-        team_id: teamId,
-        player_id: playerId,
-        assist_player_id: null,
-        minute: null,
-        is_penalty: false,
-        is_own_goal: false,
-        notes: null,
-      });
-    }
-  }
-
-  return events;
-}
-
-function buildMatchEventsPayload(match, participantSelection, playerStatsForm, existingEvents = []) {
-  const homeGoals = buildGoalEvents(
-    match.id,
-    match.home_team_id,
-    participantSelection.home,
-    playerStatsForm,
-    match.home_team_name
-  );
-  const awayGoals = buildGoalEvents(
-    match.id,
-    match.away_team_id,
-    participantSelection.away,
-    playerStatsForm,
-    match.away_team_name
-  );
-  const homeCards = buildCardEvents(match.id, match.home_team_id, participantSelection.home, playerStatsForm);
-  const awayCards = buildCardEvents(match.id, match.away_team_id, participantSelection.away, playerStatsForm);
-  const preservedOwnGoals = (existingEvents || [])
-    .filter((event) => isOwnGoalEvent(event))
-    .map((event) => ({
-      match_id: match.id,
-      event_type: "GOAL",
-      team_id: event.team_id,
-      player_id: event.player_id,
-      assist_player_id: null,
-      minute: event.minute ?? null,
-      is_penalty: false,
-      is_own_goal: true,
-      notes: event.notes || null,
-    }));
-
-  const ordered = [...homeGoals, ...awayGoals, ...preservedOwnGoals, ...homeCards, ...awayCards];
-  return ordered.map((event, index) => ({
-    ...event,
-    event_order: index + 1,
-  }));
 }
 
 function buildLineupsPayload(match, participantSelection, homeRoster, awayRoster) {
@@ -1442,6 +1274,10 @@ export default function AdminMatchResults({ darkMode }) {
   const [mvpPlayerId, setMvpPlayerId] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadingExpandedMatch, setLoadingExpandedMatch] = useState(false);
+  const [protocol, setProtocol] = useState(null);
+  const editorRequest = useRef(0);
+  const listRequest = useRef(0);
+  const saving = useRef(false);
   const [savingMatchData, setSavingMatchData] = useState(false);
   const [refereesTableMissing, setRefereesTableMissing] = useState(false);
   const [resultEditsTableMissing, setResultEditsTableMissing] = useState(false);
@@ -1451,6 +1287,9 @@ export default function AdminMatchResults({ darkMode }) {
   const textMuted = darkMode ? "text-gray-400" : "text-gray-500";
 
   const resetExpandedEditor = useCallback(() => {
+    editorRequest.current += 1;
+    setProtocol(null);
+    setLoadingExpandedMatch(false);
     setMatchEvents([]);
     setMatchLineups([]);
     setHomeRoster([]);
@@ -1505,7 +1344,7 @@ export default function AdminMatchResults({ darkMode }) {
     setLoading(false);
   }, []);
 
-  const loadResultEdits = useCallback(async (matchRows) => {
+  const loadResultEdits = useCallback(async (matchRows, request) => {
     const matchIds = uniqueIds((matchRows || []).map((match) => match.id));
 
     if (matchIds.length === 0) {
@@ -1517,6 +1356,7 @@ export default function AdminMatchResults({ darkMode }) {
       .from("match_result_edits")
       .select("match_id, editor_name_snapshot, edited_at")
       .in("match_id", matchIds);
+    if (request !== listRequest.current) return {};
 
     if (error) {
       const message = String(error?.message || "");
@@ -1547,6 +1387,7 @@ export default function AdminMatchResults({ darkMode }) {
 
   const loadMatches = useCallback(async () => {
     if (!selectedSeason || !selectedLeague) return [];
+    const request = ++listRequest.current;
 
     const { data, error } = await supabase
       .from("v_matches")
@@ -1556,6 +1397,7 @@ export default function AdminMatchResults({ darkMode }) {
       .order("round")
       .order("match_date")
       .order("match_time");
+    if (request !== listRequest.current) return [];
 
     if (error) {
       setAlert({ type: "error", message: error.message });
@@ -1570,7 +1412,7 @@ export default function AdminMatchResults({ darkMode }) {
 
     setAvailableRounds(rounds);
     setMatches(filtered);
-    await loadResultEdits(filtered);
+    await loadResultEdits(filtered, request);
     return allRows;
   }, [selectedSeason, selectedLeague, selectedRound, loadResultEdits]);
 
@@ -1614,6 +1456,10 @@ export default function AdminMatchResults({ darkMode }) {
     setExpandedMatch(null);
     resetExpandedEditor();
     loadMatches();
+    return () => {
+      editorRequest.current += 1;
+      listRequest.current += 1;
+    };
   }, [selectedSeason, selectedLeague, selectedRound, loadMatches, resetExpandedEditor]);
 
   const statusLabel = (status) => (
@@ -1636,60 +1482,45 @@ export default function AdminMatchResults({ darkMode }) {
       return;
     }
 
+    resetExpandedEditor();
+    const request = editorRequest.current;
     setExpandedMatch(match.id);
     setLoadingExpandedMatch(true);
-    setPickerOpen(null);
-    setMobileWizardStep(MOBILE_RESULT_STEPS[0].key);
-
-    const rawStatus = match.status || "scheduled";
-    const isWalkover = rawStatus === "walkover_home" || rawStatus === "walkover_away";
-    setScoreForm({
-      home_goals: match.home_goals ?? "",
-      away_goals: match.away_goals ?? "",
-      status: isWalkover ? "walkover" : rawStatus,
-      walkover_winner: rawStatus === "walkover_away" ? "away" : "home",
-      referee_id: match.referee_id || "",
-      video_url: match.video_url || "",
-    });
 
     try {
-      const [eventsResult, homeRosterResult, awayRosterResult, lineupsResult] = await Promise.all([
-        supabase
-          .from("match_events")
-          .select(
-            "id, event_type, team_id, player_id, assist_player_id, minute, event_order, is_own_goal, is_penalty, notes, player:players!match_events_player_id_fkey(id, display_name, position), assist:players!match_events_assist_player_id_fkey(id, display_name, position)"
-          )
-          .eq("match_id", match.id)
-          .order("event_order")
-          .order("minute"),
-        supabase
-          .from("team_players")
-          .select("player_id, is_captain, shirt_number, players(id, display_name, position)")
-          .eq("team_id", match.home_team_id)
-          .eq("season_id", match.season_id)
-          .is("left_date", null),
-        supabase
-          .from("team_players")
-          .select("player_id, is_captain, shirt_number, players(id, display_name, position)")
-          .eq("team_id", match.away_team_id)
-          .eq("season_id", match.season_id)
-          .is("left_date", null),
-        supabase
-          .from("match_lineups")
-          .select("id, team_id, player_id, is_starter, shirt_number, position_played, players(id, display_name, position)")
-          .eq("match_id", match.id),
+      const roster = teamId => supabase
+        .from("team_players")
+        .select("player_id, is_captain, shirt_number, players(id, display_name, position)")
+        .eq("team_id", teamId)
+        .eq("season_id", match.season_id)
+        .eq("league_id", match.league_id)
+        .is("left_date", null);
+      const [snapshotResult, homeRosterResult, awayRosterResult] = await Promise.all([
+        supabase.rpc("read_match_protocol", { p_match_id: match.id }),
+        roster(match.home_team_id),
+        roster(match.away_team_id),
       ]);
-
-      const error =
-        eventsResult.error ||
-        homeRosterResult.error ||
-        awayRosterResult.error ||
-        lineupsResult.error;
-
+      if (request !== editorRequest.current) return;
+      const error = snapshotResult.error || homeRosterResult.error || awayRosterResult.error;
       if (error) throw error;
 
-      const eventRows = eventsResult.data || [];
-      const lineupRows = lineupsResult.data || [];
+      const snapshot = snapshotResult.data;
+      if (!snapshot?.revision || snapshot.id !== match.id ||
+          ["home_team_id", "away_team_id", "season_id", "league_id"].some(key => snapshot[key] !== match[key]) ||
+          ![snapshot.events, snapshot.lineups, homeRosterResult.data, awayRosterResult.data].every(Array.isArray)) {
+        throw new Error("Niepełne lub nieaktualne dane meczu. Odśwież listę i spróbuj ponownie.");
+      }
+      const eventRows = snapshot.events;
+      const lineupRows = snapshot.lineups;
+      const isWalkover = ["walkover_home", "walkover_away"].includes(snapshot.status);
+      setScoreForm({
+        home_goals: snapshot.home_goals ?? "",
+        away_goals: snapshot.away_goals ?? "",
+        status: isWalkover ? "walkover" : snapshot.status,
+        walkover_winner: snapshot.status === "walkover_away" ? "away" : "home",
+        referee_id: snapshot.referee_id || "",
+        video_url: snapshot.video_url || "",
+      });
       const nextHomeRoster = buildRosterRows(
         homeRosterResult.data || [],
         lineupRows,
@@ -1720,12 +1551,14 @@ export default function AdminMatchResults({ darkMode }) {
       setParticipantSelection(nextSelection);
       setParticipantDrafts(nextSelection);
       setPlayerStatsForm(nextStats);
-      setMvpPlayerId(match.mvp_player_id || "");
+      setMvpPlayerId(snapshot.mvp_player_id || "");
+      setProtocol({ ...snapshot, selection: nextSelection, stats: nextStats, request });
+      setAlert(previous => previous.type === "error" ? { type: null, message: null } : previous);
     } catch (error) {
-      setAlert({ type: "error", message: error.message || "Nie udalo sie zaladowac danych meczu." });
-      resetExpandedEditor();
+      if (request !== editorRequest.current) return;
+      setAlert({ type: "error", message: error.message || "Nie udało się załadować danych meczu." });
     } finally {
-      setLoadingExpandedMatch(false);
+      if (request === editorRequest.current) setLoadingExpandedMatch(false);
     }
   }, [expandedMatch, resetExpandedEditor]);
 
@@ -1783,7 +1616,7 @@ export default function AdminMatchResults({ darkMode }) {
       }
       return next;
     });
-    if (mvpPlayerId && !nextSelectedIds.includes(mvpPlayerId)) {
+    if (mvpPlayerId && participantSelection[teamKey].includes(mvpPlayerId) && !nextSelectedIds.includes(mvpPlayerId)) {
       setMvpPlayerId("");
     }
   }
@@ -1920,8 +1753,9 @@ export default function AdminMatchResults({ darkMode }) {
   }
 
   async function saveMatch(match) {
-    if (!match?.id) return;
-
+    if (!isEditable || saving.current || loadingExpandedMatch || !match?.id ||
+        protocol?.id !== match.id || protocol.request !== editorRequest.current) return;
+    saving.current = true;
     setSavingMatchData(true);
     try {
       const resolvedStatus = scoreForm.status === "walkover"
@@ -1932,6 +1766,12 @@ export default function AdminMatchResults({ darkMode }) {
       const noScoreStatuses = new Set(["scheduled", "postponed", "cancelled", "unplayed"]);
       let homeGoals = parseScoreValue(scoreForm.home_goals);
       let awayGoals = parseScoreValue(scoreForm.away_goals);
+      // Imported protocols may lack complete lineups. A link/referee edit
+      // must not force corrections to unrelated historical data.
+      const metadataOnly = resolvedStatus === protocol.status &&
+        homeGoals === protocol.home_goals && awayGoals === protocol.away_goals &&
+        mvpPlayerId === (protocol.mvp_player_id || "") && protocol.stats === playerStatsForm &&
+        protocol.selection === participantSelection && protocol.events === matchEvents;
 
       if (resolvedStatus === "walkover_home") {
         homeGoals = homeGoals ?? 3;
@@ -1944,26 +1784,15 @@ export default function AdminMatchResults({ darkMode }) {
         awayGoals = null;
       }
 
-      const walkoverDirectionError = getWalkoverDirectionError(resolvedStatus, homeGoals, awayGoals);
+      const walkoverDirectionError = !metadataOnly && getWalkoverDirectionError(resolvedStatus, homeGoals, awayGoals);
       if (walkoverDirectionError) throw new Error(walkoverDirectionError);
 
-      let lineupsPayload = [];
-      let eventsPayload = [];
-      let nextMvpPlayerId = null;
-
-      if (resolvedStatus === "scheduled") {
-        lineupsPayload = buildLineupsPayload(match, participantSelection, homeRoster, awayRoster);
+      let nextMvpPlayerId = resolvedStatus === protocol.status ? protocol.mvp_player_id : null;
+      if (!metadataOnly && resolvedStatus === "live" && (!participantSelection.home.length || !participantSelection.away.length)) {
+        throw new Error("Aby rozpocząć mecz, zaznacz obecność zawodników obu drużyn.");
       }
 
-      if (resolvedStatus === "live") {
-        if (participantSelection.home.length === 0 || participantSelection.away.length === 0) {
-          throw new Error("Aby rozpoczac mecz, zaznacz obecnosc zawodnikow obu druzyn.");
-        }
-
-        lineupsPayload = buildLineupsPayload(match, participantSelection, homeRoster, awayRoster);
-      }
-
-      if (resolvedStatus === "completed") {
+      if (!metadataOnly && resolvedStatus === "completed") {
         if (homeGoals === null || awayGoals === null) {
           throw new Error("Przy zakonczonym meczu wpisz wynik dla obu druzyn.");
         }
@@ -1972,7 +1801,9 @@ export default function AdminMatchResults({ darkMode }) {
           participantSelection.home.length > 0 || participantSelection.away.length > 0;
         const hasPlayerStats = hasAnyPlayerStats(playerStatsForm);
 
-        if (!hasSelectedParticipants && (hasPlayerStats || mvpPlayerId)) {
+        const preservedMvp = mvpPlayerId === protocol.mvp_player_id &&
+          !protocol.selection.home.includes(mvpPlayerId) && !protocol.selection.away.includes(mvpPlayerId);
+        if (!hasSelectedParticipants && (hasPlayerStats || (mvpPlayerId && !preservedMvp))) {
           throw new Error("Aby zapisac statystyki zawodnikow lub MVP, najpierw wybierz uczestnikow meczu.");
         }
 
@@ -2012,92 +1843,56 @@ export default function AdminMatchResults({ darkMode }) {
             awaySelectedRows
           );
           if (awayAssistError) throw new Error(awayAssistError);
-          if (mvpPlayerId && !allSelectedPlayerIds.includes(mvpPlayerId)) {
+          if (mvpPlayerId && !preservedMvp && !allSelectedPlayerIds.includes(mvpPlayerId)) {
             throw new Error("MVP musi byc wybrany sposrod zawodnikow uczestniczacych w meczu.");
           }
 
-          lineupsPayload = buildLineupsPayload(match, participantSelection, homeRoster, awayRoster);
-          eventsPayload = buildMatchEventsPayload(match, participantSelection, playerStatsForm, matchEvents);
           nextMvpPlayerId = mvpPlayerId || null;
         }
       }
 
-      const updatePayload = {
-        home_goals: homeGoals,
-        away_goals: awayGoals,
-        status: resolvedStatus,
+      const updatePayload = changedMatchFields(protocol, {
+        ...(!metadataOnly && { home_goals: homeGoals, away_goals: awayGoals, status: resolvedStatus, mvp_player_id: nextMvpPlayerId }),
         video_url: normalizedVideoUrl || null,
-        mvp_player_id: nextMvpPlayerId,
-      };
-
-      if (!refereesTableMissing) {
-        updatePayload.referee_id = scoreForm.referee_id || null;
-        updatePayload.referee = referees.find((referee) => referee.id === scoreForm.referee_id)?.full_name || null;
-      }
-
-      const { error: updateError } = await supabase
-        .from("matches")
-        .update(updatePayload)
-        .eq("id", match.id);
-
-      if (updateError) throw updateError;
-
-      if (resolvedStatus === "live") {
-        const { error: assignmentError } = await supabase.rpc("ensure_active_match_assignment", { p_match_id: match.id });
-        if (assignmentError && !isMissingActiveMatchDutyFeature(assignmentError)) {
-          console.warn("Active match assignment:", assignmentError.message);
-        }
-      }
-
-      const shouldReplaceEvents = resolvedStatus !== "live";
-      const existingEventIds = (matchEvents || []).map((event) => event.id).filter(isUuid);
-      if (shouldReplaceEvents && existingEventIds.length > 0) {
-        const { error: suspensionDeleteError } = await supabase
-          .from("suspensions")
-          .delete()
-          .in("triggering_event_id", existingEventIds);
-        if (suspensionDeleteError) throw suspensionDeleteError;
-      }
-
-      if (shouldReplaceEvents) {
-        const { error: deleteEventsError } = await supabase
-          .from("match_events")
-          .delete()
-          .eq("match_id", match.id);
-        if (deleteEventsError) throw deleteEventsError;
-      }
-
-      const { error: lineupsError } = await supabase.rpc("save_match_lineups", {
-        p_match_id: match.id,
-        p_lineups: lineupsPayload,
+        ...(!refereesTableMissing && { referee_id: scoreForm.referee_id || null }),
       });
-      if (lineupsError) throw lineupsError;
-
-      if (shouldReplaceEvents && eventsPayload.length > 0) {
-        const { error: insertEventsError } = await supabase
-          .from("match_events")
-          .insert(eventsPayload);
-        if (insertEventsError) throw insertEventsError;
-      }
-
-      const { error: auditError } = await supabase.rpc("touch_match_result_edit", { p_match_id: match.id });
-      if (auditError) {
-        console.warn("Match result audit update:", auditError.message);
-      }
-
+      // Participants inferred from scorers in old results aren't necessarily on
+      // the original lineup. Don't create attendance on a metadata-only save.
+      const keepsRoster = ["scheduled", "live", "completed"].includes(resolvedStatus);
+      const lineups = keepsRoster
+        ? (sameParticipants(protocol.selection, participantSelection)
+          ? null : buildLineupsPayload(match, participantSelection, homeRoster, awayRoster))
+        : (resolvedStatus !== protocol.status ? [] : null);
+      const events = metadataOnly ? null : matchEventChanges(protocol, match, participantSelection, playerStatsForm, matchEvents, resolvedStatus);
+      const warning = protocolRemovalWarning(protocol, updatePayload, lineups, events);
+      if (warning && !window.confirm(warning)) return;
+      const { error } = await supabase.rpc("save_match_protocol", {
+        p_match_id: match.id,
+        p_revision: protocol.revision,
+        p_patch: updatePayload,
+        p_lineups: lineups,
+        p_events: events,
+      });
+      if (error) throw error;
       notifyMatchDataUpdated({
         matchId: match.id,
         source: "admin-match-results-save",
         status: resolvedStatus,
       });
 
-      setAlert({ type: "success", message: "Mecz zostal zapisany." });
+      if (editorRequest.current !== protocol.request) return;
+      setAlert({ type: "success", message: "Mecz został zapisany." });
       const allRows = await loadMatches();
-      const refreshedMatch = allRows.find((item) => item.id === match.id) || { ...match, ...updatePayload };
-      await openMatchEditor(refreshedMatch, true);
+      if (editorRequest.current !== protocol.request) return;
+      const refreshedMatch = allRows.find(item => item.id === match.id);
+      if (refreshedMatch) await openMatchEditor(refreshedMatch, true);
+      else resetExpandedEditor();
     } catch (error) {
-      setAlert({ type: "error", message: error.message || "Nie udalo sie zapisac meczu." });
+      if (editorRequest.current !== protocol.request) return;
+      if (error.code === "40001") resetExpandedEditor();
+      setAlert({ type: "error", message: error.message || "Nie udało się zapisać meczu." });
     } finally {
+      saving.current = false;
       setSavingMatchData(false);
     }
   }
@@ -2299,7 +2094,13 @@ export default function AdminMatchResults({ darkMode }) {
                     {loadingExpandedMatch ? (
                       <div className={`flex items-center gap-2 text-sm ${textMuted}`}>
                         <Loader2 size={16} className="animate-spin" />
-                        Ladowanie danych meczu...
+                        Ładowanie danych meczu…
+                      </div>
+                    ) : protocol?.id !== match.id ? (
+                      <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+                        Nie udało się pobrać aktualnego protokołu.
+                        <button type="button" className="rounded-lg border px-3 py-2"
+                          onClick={() => openMatchEditor(match, true)}>Wczytaj ponownie</button>
                       </div>
                     ) : (
                       <>

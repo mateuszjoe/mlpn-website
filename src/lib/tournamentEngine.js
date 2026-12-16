@@ -1,3 +1,5 @@
+import { checkTournamentSchedule } from './tournamentSchedule';
+
 const scoreIsValid = value => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 999;
 const scored = match => scoreIsValid(match.homeScore) && scoreIsValid(match.awayScore);
 const counts = match => ["finished", "live"].includes(match.status) && scored(match);
@@ -15,9 +17,7 @@ function addResult(row, own, other, rules) {
 
 const emptyRow = teamId => ({ teamId, played: 0, won: 0, drawn: 0, lost: 0, goalsFor: 0, goalsAgainst: 0, goalDifference: 0, points: 0, live: false });
 
-/** Available results, including LIVE, form the displayed table. Qualification is
- * resolved separately, only when every group pairing has a final result. */
-export function getGroupStandings(tournament, groupId, { includeLive = true } = {}) {
+function groupSections(tournament, groupId, includeLive) {
   const group = tournament.groups?.find(item => item.id === groupId);
   if (!group) return [];
   const rules = tournament.rules || {};
@@ -65,15 +65,45 @@ export function getGroupStandings(tournament, groupId, { includeLive = true } = 
     return sections.flatMap(section => rank(section,
       criterion.id === "headToHead" && criterion.applyRecursively && sections.length > 1 ? index : index + 1));
   }
+  return rank([...rows.values()], 0).map(section => section.sort((a, b) =>
+    teamName(tournament, a.teamId).localeCompare(teamName(tournament, b.teamId), "pl") || a.teamId.localeCompare(b.teamId)));
+}
+
+function tieDecision(group, section) {
+  if (!Array.isArray(group?.tieDecisions) || section.length < 2) return null;
+  return group.tieDecisions.find(item => Array.isArray(item?.teamIds) && item.teamIds.length === section.length &&
+    section.every(row => item.teamIds.includes(row.teamId)) && typeof item.reason === 'string' && item.reason.trim() &&
+    item.reason.length <= 200) || null;
+}
+
+/** Only ties still present after every sporting criterion can be resolved manually. */
+export function getGroupTies(tournament, groupId) {
+  if (!groupIsComplete(tournament, groupId)) return [];
+  const group = tournament.groups.find(item => item.id === groupId);
+  const ties = [];
+  let position = 1;
+  for (const section of groupSections(tournament, groupId, false)) {
+    if (section.length > 1) ties.push({ position, teamIds: section.map(row => row.teamId), decision: tieDecision(group, section) });
+    position += section.length;
+  }
+  return ties;
+}
+
+/** LIVE results affect the table, but never decide qualification before all games finish. */
+export function getGroupStandings(tournament, groupId, { includeLive = true } = {}) {
+  const group = tournament.groups?.find(item => item.id === groupId);
+  const decided = group?.tieDecisions?.length && groupIsComplete(tournament, groupId);
   let position = 0;
-  return rank([...rows.values()], 0).flatMap(section => section.sort((a, b) =>
-    teamName(tournament, a.teamId).localeCompare(teamName(tournament, b.teamId), "pl") || a.teamId.localeCompare(b.teamId))
-    .map(row => ({ ...row, position: ++position, tied: section.length > 1 })));
+  return groupSections(tournament, groupId, includeLive).flatMap(section => {
+    const decision = decided && tieDecision(group, section);
+    if (decision) section.sort((a, b) => decision.teamIds.indexOf(a.teamId) - decision.teamIds.indexOf(b.teamId));
+    return section.map(row => ({ ...row, position: ++position, tied: section.length > 1 && !decision }));
+  });
 }
 
 function groupIsComplete(tournament, groupId) {
   const group = tournament.groups?.find(item => item.id === groupId);
-  if (!group || group.teamIds.length < 2) return false;
+  if (!group || group.teamIds.length < 2 || (group.teamSources && group.teamIds.length !== group.teamSources.length)) return false;
   const matches = (tournament.matches || []).filter(match => match.stage === "group" && match.groupId === groupId);
   if (!matches.length || matches.some(match => match.status !== "finished" || !scored(match))) return false;
   const pairs = new Map();
@@ -93,18 +123,38 @@ export function getMatchWinner(match) {
   return match.homePenalties > match.awayPenalties ? match.homeTeamId : match.awayTeamId;
 }
 
+export function resolveGroupSource(tournament, source, cache = new Map()) {
+  if (source?.type !== 'group') return null;
+  if (!cache.has(source.groupId)) {
+    cache.set(source.groupId, groupIsComplete(tournament, source.groupId)
+      ? getGroupStandings(tournament, source.groupId, { includeLive: false }) : []);
+  }
+  const row = cache.get(source.groupId).find(item => item.position === source.position);
+  return row && !row.tied ? row.teamId : null;
+}
+
+// Keep only qualified clubs in standings. A1/B2 on the poster are places, not club IDs.
+export function syncQualifiedGroups(tournament) {
+  const standings = new Map();
+  return tournament.groups.map(group => {
+    if (!group.teamSources) return group;
+    const teamIds = group.teamSources.map(source => resolveGroupSource(tournament, source, standings)).filter(Boolean);
+    if (teamIds.length === group.teamIds.length && teamIds.every((id, i) => id === group.teamIds[i])) return group;
+    const next = { ...group, teamIds };
+    delete next.tieDecisions;
+    return next;
+  });
+}
+
 /** Resolves references recursively rather than relying on stored array order. */
 export function resolveTournamentMatches(tournament) {
   const input = new Map((tournament.matches || []).map(match => [match.id, match]));
   const output = new Map();
   const visiting = new Set();
+  const standings = new Map();
   function sourceTeam(source, explicit) {
     if (!source) return explicit || null;
-    if (source.type === "group") {
-      if (!groupIsComplete(tournament, source.groupId)) return null;
-      const row = getGroupStandings(tournament, source.groupId, { includeLive: false }).find(item => item.position === source.position);
-      return row && !row.tied ? row.teamId : null;
-    }
+    if (source.type === "group") return resolveGroupSource(tournament, source, standings);
     if (!["winner", "loser"].includes(source.type)) return null;
     const match = resolve(source.matchId);
     const winner = getMatchWinner(match);
@@ -165,7 +215,7 @@ function normalizeScore(value) {
   return Number(value);
 }
 
-function validateMatch(tournament, match) {
+export function validateMatch(tournament, match) {
   if (!["scheduled", "live", "finished"].includes(match.status)) throw new Error("Nieprawidłowy status meczu.");
   if (match.status === "scheduled") return;
   if (!match.homeTeamId || !match.awayTeamId || match.homeTeamId === match.awayTeamId) throw new Error("Najpierw muszą zostać wyłonieni obaj uczestnicy meczu.");
@@ -217,9 +267,18 @@ export function updateTournamentMatch(tournament, matchId, patch) {
   if (updated.status === "scheduled") Object.assign(updated, { homeScore: null, awayScore: null, homePenalties: null, awayPenalties: null, events: [] });
   if (updated.kickoff && Number.isNaN(Date.parse(updated.kickoff))) throw new Error("Podaj prawidłową datę i godzinę meczu.");
   validateMatch(tournament, updated);
+  const previous = matches[index];
   matches[index] = updated;
   const next = { ...tournament, matches };
+  if (updated.stage === 'group' && ['status', 'homeScore', 'awayScore'].some(key => updated[key] !== previous[key])) {
+    next.groups = tournament.groups.map(group => {
+      if (group.id !== updated.groupId || !group.tieDecisions) return group;
+      const { tieDecisions, ...rest } = group;
+      return rest;
+    });
+  }
   for (let pass = 0; pass < matches.length; pass += 1) {
+    next.groups = syncQualifiedGroups(next);
     const resolved = resolveTournamentMatches(next);
     let changed = false;
     resolved.forEach((match, position) => {
@@ -232,7 +291,10 @@ export function updateTournamentMatch(tournament, matchId, patch) {
     });
     if (!changed) break;
   }
-  next.status = next.matches.length && next.matches.every(match => match.status === "finished") ? "completed"
+  if (updated.kickoff !== previous.kickoff || updated.court !== previous.court) {
+    checkTournamentSchedule(next, new Set([matchId]));
+  }
+  next.status = !next.schedulePartial && next.matches.length && next.matches.every(match => match.status === "finished") ? "completed"
     : next.matches.some(match => ["live", "finished"].includes(match.status)) ? "live" : "upcoming";
   return next;
 }

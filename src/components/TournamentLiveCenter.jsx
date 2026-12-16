@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { tournamentCatalog } from '../data/tournamentDemo';
+import { withHalinowDraw } from '../data/halinowCup2026';
 import { loadTournamentDocuments, saveTournamentDocument, TournamentRepositoryError } from '../services/tournamentRepository';
 import TournamentCenter from '../pages/TournamentCenter';
 
 const fallbackCatalog = () => tournamentCatalog.map(tournament => ({ ...tournament, _revision: 0 }));
 const mergeCatalog = documents => {
   const savedSlugs = new Set(documents.map(tournament => tournament.slug));
-  return [...fallbackCatalog().filter(tournament => !savedSlugs.has(tournament.slug)), ...documents];
+  return [...fallbackCatalog().filter(tournament => !savedSlugs.has(tournament.slug)), ...documents.map(withHalinowDraw)];
 };
 
 export default function TournamentLiveCenter(props) {

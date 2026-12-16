@@ -1,3 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@media (max-width: 767px) {
+  .mlpn-shell .mlpn-topnav {
+    padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
+    padding-left: calc(1rem + env(safe-area-inset-left, 0px));
+    padding-right: calc(1rem + env(safe-area-inset-right, 0px));
+  }
+  .mlpn-shell .mlpn-mobile-news { margin-top: calc(68px + env(safe-area-inset-top, 0px)); }
+  .mlpn-shell main { padding-inline: max(0.75rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); }
+  .mlpn-shell footer, .mlpn-mobile-menu-layer { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .mlpn-main-menu-drawer, .mlpn-mobile-menu-layer [role="dialog"] { padding-top: env(safe-area-inset-top, 0px); }
+}
+
 :root {
   --mlpn-red: #ff4b4b;
   --mlpn-red-2: #ff6a3d;
@@ -354,6 +370,61 @@ textarea {
   z-index: 1;
 }
 
+@media (min-width: 768px) {
+  /* Keep the footer in the content column, clear of the fixed sidebar. */
+  .mlpn-shell--sidebar > .mlpn-footer {
+    margin-left: 14rem;
+  }
+}
+
+.mlpn-sidebar {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.mlpn-sidebar-menu {
+  overscroll-behavior-y: contain;
+}
+
+.mlpn-sidebar-branding {
+  flex: 0 0 auto;
+}
+
+.mlpn-sidebar-branding-content {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+}
+
+.mlpn-sidebar-isola {
+  max-height: 132px;
+}
+
+.mlpn-sidebar-league {
+  max-height: 160px;
+}
+
+@media (min-width: 768px) and (max-height: 700px) {
+  .mlpn-sidebar-branding {
+    padding: 12px 16px;
+  }
+
+  .mlpn-sidebar-branding-content {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .mlpn-sidebar-branding-label {
+    grid-column: 1 / -1;
+  }
+
+  .mlpn-sidebar-isola,
+  .mlpn-sidebar-league {
+    width: 100%;
+    height: 80px;
+  }
+}
+
 .mlpn-shell > .mlpn-mobile-menu-layer {
   position: fixed !important;
   inset: 0 !important;
@@ -619,6 +690,16 @@ textarea {
   z-index: 9999 !important;
   isolation: isolate;
   backdrop-filter: blur(12px);
+}
+
+.mlpn-nav-desktop-tools { display: flex; }
+.mlpn-topnav .mlpn-nav-mobile-trigger { display: none; }
+.mlpn-nav-drawer { display: none; }
+
+@media (max-width: 1099px) {
+  .mlpn-nav-desktop-tools { display: none; }
+  .mlpn-topnav .mlpn-nav-mobile-trigger { display: inline-flex; }
+  .mlpn-nav-drawer { display: block; }
 }
 
 .mlpn-shell.mlpn-dark .mlpn-topnav {

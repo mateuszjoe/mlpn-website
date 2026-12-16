@@ -1,12 +1,14 @@
 import React, { useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { supabase } from "../../../lib/supabase";
+import { IS_REVIEW_PREVIEW } from "../../../lib/readOnlyPreview";
 import { ShieldAlert, Loader2 } from "lucide-react";
 
 const supabaseUrl = process.env.REACT_APP_SUPABASE_URL || "";
 const supabaseAnonKey = process.env.REACT_APP_SUPABASE_ANON_KEY || "";
 
 function createVerificationClient() {
+  if (IS_REVIEW_PREVIEW) return supabase;
   return createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
       persistSession: false,
@@ -51,7 +53,7 @@ export default function AdminConfirmDanger({ isOpen, onClose, onConfirm, darkMod
 
       const verificationClient = createVerificationClient();
       const { error: authErr } = await verificationClient.auth.signInWithPassword({ email, password });
-      await verificationClient.auth.signOut();
+      await verificationClient.auth.signOut({ scope: "local" });
       if (authErr) { setError("Błędne hasło!"); setLoading(false); return; }
 
       // Hasło poprawne — wykonaj operację

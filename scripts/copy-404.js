@@ -1,29 +1,42 @@
 const fs = require("fs");
 const path = require("path");
 const { createBookPreviewHtml, config } = require("./lib/bookPreviewHtml.cjs");
-const { createTournamentPreviewHtml, createTournamentPreviewManifest, getTournamentPreviewRoutes, config: tournamentPreviewConfig } = require("./lib/tournamentPreviewHtml.cjs");
+const { createTournamentHtml, createTournamentManifest, getTournamentRoutes, config: tournamentPreviewConfig } = require("./lib/tournamentPreviewHtml.cjs");
+const catalogPaths = require("../src/lib/catalogPaths.json");
 
 const buildDir = path.resolve(__dirname, "..", "build");
 const indexPath = path.join(buildDir, "index.html");
 const notFoundPath = path.join(buildDir, "404.html");
+const { buildCrestThumbnails } = require('./lib/crestThumbnails.cjs');
 
 if (!fs.existsSync(indexPath)) {
   throw new Error("Cannot create GitHub Pages SPA fallback: build/index.html is missing.");
 }
 
 fs.copyFileSync(indexPath, notFoundPath);
+buildCrestThumbnails(buildDir);
 console.log("Created build/404.html for GitHub Pages client-side routes.");
 
-// Dedicated HTTP 200 entry point: crawlers receive noindex before running JS.
-// Do not advertise this path in robots.txt, a sitemap, or the public navigation.
-const previewDir = path.join(buildDir, config.slug);
-fs.mkdirSync(previewDir, { recursive: true });
-fs.writeFileSync(path.join(previewDir, "index.html"), createBookPreviewHtml(fs.readFileSync(indexPath, "utf8")));
-console.log("Created the unlisted book preview with static noindex metadata.");
+const html = fs.readFileSync(indexPath, "utf8");
+const basePath = new URL(process.env.PUBLIC_URL || "/", "https://mlpn.pl").pathname.replace(/\/+$/, "");
+const reviewOnly = process.env.REACT_APP_REVIEW_PREVIEW === "true";
+function writeEntry(route, source) {
+  const directory = path.join(buildDir, route);
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, "index.html"), source);
+}
 
-// Keep public /turnieje and the global SPA fallback unchanged. Each known
-// preview deep link receives HTTP 200 + noindex without relying on JavaScript.
-const demoRoutes = require("../src/data/tournamentDemoRoutes.json");
+// Both OAuth redirects must open the SPA directly, including on static hosts
+// that redirect directory requests to the same URL with a trailing slash.
+const callbackHtml = html.replace(/<head>/i, '<head><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">');
+writeEntry("auth/callback", callbackHtml);
+if (!reviewOnly) writeEntry("auth/staff-callback", callbackHtml);
+
+// Keep old shared links unlisted even before the SPA loads.
+writeEntry(config.slug, createBookPreviewHtml(html));
+if (!reviewOnly) writeEntry(catalogPaths.book, html);
+
+const cup = require("../src/data/halinowCup2026Fixtures");
 const archivePath = path.resolve(__dirname, "..", "src", "data", "tournamentArchives.json");
 const archives = fs.existsSync(archivePath) ? JSON.parse(fs.readFileSync(archivePath, "utf8")) : [];
 if (!Array.isArray(archives)) throw new Error("Tournament archives must be an array.");
@@ -34,16 +47,17 @@ for (const correction of corrections) {
 }
 const historical = require("../src/data/tournamentHistorical.json");
 if (!Array.isArray(historical)) throw new Error("Historical tournaments must be an array.");
-const tournamentRoutes = getTournamentPreviewRoutes([...demoRoutes, ...archives, ...historical]);
-const tournamentHtml = createTournamentPreviewHtml(fs.readFileSync(indexPath, "utf8"));
-for (const route of tournamentRoutes) {
-  const directory = path.join(buildDir, route);
-  fs.mkdirSync(directory, { recursive: true });
-  fs.writeFileSync(path.join(directory, "index.html"), tournamentHtml);
+const tournaments = [cup, ...archives, ...historical];
+for (const preview of (reviewOnly ? [true] : [false, true])) {
+  const options = { preview, basePath };
+  const root = preview ? tournamentPreviewConfig.slug : catalogPaths.tournaments;
+  const routes = getTournamentRoutes(tournaments, options);
+  const source = createTournamentHtml(html, options);
+  for (const route of routes) writeEntry(route, source);
+  fs.copyFileSync(
+    path.resolve(__dirname, "..", "public", "turnieje", "tournament-notifications-sw.js"),
+    path.join(buildDir, root, "tournament-notifications-sw.js")
+  );
+  fs.writeFileSync(path.join(buildDir, root, "manifest.webmanifest"), JSON.stringify(createTournamentManifest(options), null, 2));
+  console.log(`Created ${routes.length} ${preview ? "unlisted" : "public"} tournament entry points and a scoped notification worker.`);
 }
-fs.copyFileSync(
-  path.resolve(__dirname, "..", "public", "turnieje", "tournament-notifications-sw.js"),
-  path.join(buildDir, tournamentPreviewConfig.slug, "tournament-notifications-sw.js")
-);
-fs.writeFileSync(path.join(buildDir, tournamentPreviewConfig.slug, "manifest.webmanifest"), JSON.stringify(createTournamentPreviewManifest(), null, 2));
-console.log(`Created ${tournamentRoutes.length} unlisted tournament entry points and a scoped notification worker.`);

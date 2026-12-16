@@ -1,0 +1,28 @@
+{
+  "cli": {
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "env": {
+        "MLPN_APP_VARIANT": "test",
+        "MLPN_NATIVE_BUILD": "1"
+      },
+      "android": { "buildType": "apk" },
+      "ios": { "simulator": false, "buildConfiguration": "Release" }
+    },
+    "production": {
+      "distribution": "store",
+      "environment": "production",
+      "autoIncrement": true,
+      "env": {
+        "MLPN_APP_VARIANT": "production",
+        "MLPN_NATIVE_BUILD": "1"
+      },
+      "android": { "buildType": "app-bundle" },
+      "ios": { "simulator": false, "buildConfiguration": "Release" }
+    }
+  }
+}

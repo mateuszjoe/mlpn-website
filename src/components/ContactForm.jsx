@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from "react";
 import { CONTACT_LIMITS, createContactSubmissionId, getContactSubmissionError, normalizeContactFields, submitContactMessage, validateContactFields } from "../services/contactService";
+import { IS_REVIEW_PREVIEW, PREVIEW_READ_ONLY_MESSAGE } from "../lib/readOnlyPreview";
 
 const EMPTY_FORM = { name: "", email: "", subject: "", message: "", website: "" };
 
@@ -24,6 +25,7 @@ export default function ContactForm({ darkMode = false }) {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (IS_REVIEW_PREVIEW) { setError(PREVIEW_READ_ONLY_MESSAGE); return; }
     if (pending.current || state === "success") return;
     const invalid = validateContactFields(fields);
     setErrors(invalid);
@@ -65,7 +67,7 @@ export default function ContactForm({ darkMode = false }) {
   return (
     <div className={`p-6 rounded-2xl ${darkMode ? "bg-white/5" : "bg-white border border-gray-200"}`}>
       <h3 className="font-bold text-xl mb-4">Formularz kontaktowy</h3>
-      <p className={`text-sm mb-5 ${darkMode ? "text-gray-300" : "text-gray-600"}`}>Wiadomość trafi do organizatorów MLPN. Podaj adres e-mail, pod którym możemy się z Tobą skontaktować.</p>
+      <p className={`text-sm mb-5 ${darkMode ? "text-gray-300" : "text-gray-600"}`}>{IS_REVIEW_PREVIEW ? 'Podgląd formularza — wiadomości nie są wysyłane.' : 'Wiadomość trafi do organizatorów MLPN. Podaj adres e-mail, pod którym możemy się z Tobą skontaktować.'}</p>
       {state === "success" ? (
         <div>
           <p role="status" className={`p-4 rounded-lg mb-4 ${darkMode ? "bg-green-500/15 text-green-300" : "bg-green-50 text-green-800"}`}>Wiadomość została przyjęta i jest dostępna w skrzynce organizatorów MLPN.</p>
@@ -73,7 +75,7 @@ export default function ContactForm({ darkMode = false }) {
         </div>
       ) : (
         <form ref={formRef} onSubmit={handleSubmit} noValidate aria-busy={sending}>
-          <fieldset disabled={sending} className="space-y-4 min-w-0">
+          <fieldset disabled={sending || IS_REVIEW_PREVIEW} className="space-y-4 min-w-0">
             <legend className="sr-only">Twoje dane i wiadomość (wszystkie pola wymagane)</legend>
             <div><label htmlFor={`${id}-name`} className="block text-sm font-bold mb-2">Imię i nazwisko</label><input {...fieldProps("name")} autoComplete="name" minLength={2} />{fieldError("name")}</div>
             <div><label htmlFor={`${id}-email`} className="block text-sm font-bold mb-2">Adres e-mail</label><input {...fieldProps("email")} type="email" autoComplete="email" />{fieldError("email")}</div>

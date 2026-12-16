@@ -8,6 +8,11 @@
 .mlpn-account-filters label > span { display: flex; align-items: center; gap: 7px; }
 .mlpn-account-filters :is(input,select) { width: 100%; min-width: 0; min-height: 44px; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 9px; color: #1f3453; background: #fff; font: inherit; }
 .mlpn-account-filters > p { grid-column: 1 / -1; margin: 0; font-size: 12px; color: #64748b; }
+.mlpn-account-pages { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mlpn-account-pages label { display: flex; align-items: center; }
+.mlpn-account-pages select { min-width: 70px; }
+.mlpn-account-pages button { padding: 8px 10px; min-height: 44px; font-size: 13px; font-weight: 600; border: 1px solid #71839a66; border-radius: 9px; }
+.mlpn-account-pages button:disabled { opacity: .5; }
 .mlpn-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .mlpn-account-identity { display: flex; flex: 1 1 280px; align-items: center; gap: 12px; min-width: 0; }
 .mlpn-account-avatar { flex-shrink: 0; }

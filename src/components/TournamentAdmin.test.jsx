@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act, Simulate } from 'react-dom/test-utils';
 import TournamentAdmin from './TournamentAdmin';
-import { createManagedTournament, upsertTournamentTeam, upsertTournamentPlayer, setTournamentGroups, generateTournamentSchedule } from '../lib/tournamentManagement';
+import { createManagedTournament, upsertTournamentTeam, upsertTournamentPlayer, setTournamentGroups, generateTournamentSchedule, generateTournamentBracket } from '../lib/tournamentManagement';
 import { updateTournamentMatch } from '../lib/tournamentEngine';
+import { halinowCup2026 } from '../data/halinowCup2026';
 
 let host;
 let root;
@@ -45,6 +46,32 @@ test('editing a partial archive preserves an unknown date without inventing a da
 test('ordinary tournaments still require a complete date in settings', async () => {
   await render(create());
   expect(field('Data').required).toBe(true);
+});
+
+test('organizer can edit public registration channels, close entries and set capacity', async () => {
+  const save = jest.fn(async () => {});
+  await render(create(), save);
+  expect(field('Telefon do zapisów').value).toBe('517611687');
+  expect(field('E-mail do zapisów').value).toBe('kontakt@mlpn.pl');
+  await change(field('Telefon do zapisów'), '+48 600 700 800');
+  await change(field('E-mail do zapisów'), 'turniej@example.com');
+  await change(field('Facebook lub Messenger'), 'https://m.me/mlpn');
+  await change(field('Limit drużyn (opcjonalnie)'), '24');
+  await check(field('Zapisy otwarte'), false);
+  await submit(host.querySelector('form'));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(latest.registration).toEqual({ phone: '+48 600 700 800', email: 'turniej@example.com', facebookUrl: 'https://m.me/mlpn', maxTeams: 24, open: false });
+  expect(latest.teams).toEqual([]);
+});
+
+test('invalid registration links do not save and entered contact settings stay editable', async () => {
+  const save = jest.fn(async () => {});
+  await render(create(), save);
+  await change(field('Facebook lub Messenger'), 'https://facebook.com.example.com/mlpn');
+  await submit(host.querySelector('form'));
+  expect(save).not.toHaveBeenCalled();
+  expect(host.querySelector('[role=alert]').textContent).toContain('Facebooka');
+  expect(field('Facebook lub Messenger').value).toBe('https://facebook.com.example.com/mlpn');
 });
 
 test('save waits for persistence, prevents duplicate requests and preserves a rejected draft', async () => {
@@ -196,4 +223,128 @@ test('imported phases cannot be rebuilt while team details and rosters remain ed
   expect(latest.teams[0].name).toBe('Alfa poprawiona');
   expect(latest.groups).toEqual(initial.groups);
   expect(latest.matches).toEqual(initial.matches);
+});
+
+test('a group tie can be settled from the match panel and the saved decision is visible under groups', async () => {
+  let initial = generateTournamentBracket(scheduled(), { qualifiers: 4 });
+  initial = updateTournamentMatch(initial, initial.matches[0].id, { status: 'finished', homeScore: 0, awayScore: 0 });
+  initial = updateTournamentMatch(initial, initial.matches[1].id, { status: 'finished', homeScore: 1, awayScore: 0 });
+  const save = jest.fn(async () => {});
+  await render(initial, save);
+  await click(button('Mecze'));
+  expect(host.querySelectorAll('.ta-tie')).toHaveLength(1);
+  await click(host.querySelector('[aria-label="Przesuń wyżej Beta"]'));
+  await submit(host.querySelector('.ta-tie'));
+  expect(save).not.toHaveBeenCalled();
+  await change(field('Uzasadnienie rozstrzygnięcia'), 'Losowanie');
+  await submit(host.querySelector('.ta-tie'));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(latest.matches.find(match => match.stage === 'semifinal').homeTeamId).toBe('team-2');
+  expect(host.querySelector('.ta-tie')).toBeNull();
+  await click(button('Grupy'));
+  expect(host.querySelector('.ta-tie').textContent).toContain('Beta → Alfa');
+  expect(host.querySelector('.ta-tie').textContent).toContain('Losowanie');
+  await click(button('Zmień rozstrzygnięcie'));
+  expect(field('Uzasadnienie rozstrzygnięcia').value).toBe('Losowanie');
+});
+
+test('manual timing conflict is shown without persisting an invalid schedule', async () => {
+  const save = jest.fn(async () => {});
+  await render(scheduled(), save);
+  await click(button('Mecze'));
+  await change(field('Termin meczu'), '2026-12-20T09:12');
+  await submit(host.querySelector('.ta-timing form'));
+  expect(save).not.toHaveBeenCalled();
+  expect(host.querySelector('[role=alert]').textContent).toContain('boisku');
+});
+
+test('Halinów shows every match with the printed qualification slots and locks regeneration', async () => {
+  const save = jest.fn();
+  await render(halinowCup2026, save);
+  expect(host.textContent).not.toContain('pozostałe pary');
+  await click(button('Grupy'));
+  const sections = host.querySelectorAll('.ta-group-readonly section');
+  expect(sections).toHaveLength(6);
+  expect([...sections[4].querySelectorAll('li')].map(li => li.textContent)).toEqual(['A1', 'B2', 'C1', 'D2']);
+  expect([...sections[5].querySelectorAll('li')].map(li => li.textContent)).toEqual(['A2', 'B1', 'C2', 'D1']);
+  expect(button('Zapisz grupy')).toBeUndefined();
+  await click(button('Mecze'));
+  expect(field('Mecz').options).toHaveLength(66);
+  expect(host.querySelector('.ta-generators')).toBeNull();
+  expect(host.textContent).not.toContain('Propozycja');
+  await change(field('Etap'), 'group:C');
+  expect(field('Mecz').options).toHaveLength(15);
+  expect(field('Mecz').selectedOptions[0].textContent).toContain('12:00 · Grupa C');
+  expect(host.querySelector('.tc-editor-title').textContent).toContain('DTZ');
+  await change(field('Etap'), 'group:E');
+  expect(field('Mecz').options).toHaveLength(6);
+  expect(field('Mecz').selectedOptions[0].textContent).toContain('18:00 · Grupa E · A1 — B2');
+  expect(host.querySelector('[role=status]').textContent).toContain('A1 — B2');
+  expect(host.querySelector('.tc-editor')).toBeNull();
+  expect(field('Termin meczu').value).toBe('2026-12-20T18:00');
+  await change(field('Etap'), 'semifinal');
+  expect(field('Mecz').options).toHaveLength(2);
+  expect(field('Mecz').selectedOptions[0].textContent).toContain('E1 — F2');
+  await change(field('Etap'), 'final');
+  expect(field('Mecz').selectedOptions[0].textContent).toContain('Zwycięzca · Półfinał 1 — Zwycięzca · Półfinał 2');
+  expect(save).not.toHaveBeenCalled();
+});
+
+// Higher draw numbers win every game, so first place A1 belongs to team A5.
+function finishHalinowGroups(groupIds) {
+  return halinowCup2026.matches.filter(match => groupIds.includes(match.groupId))
+    .reduce((tournament, match) => {
+      const homeWins = match.homeTeamId > match.awayTeamId;
+      return updateTournamentMatch(tournament, match.id, {
+        status: 'finished', homeScore: homeWins ? 1 : 0, awayScore: homeWins ? 0 : 1,
+      });
+    }, halinowCup2026);
+}
+
+test('Halinów keeps a vacant slot in place when only the other group has finished', async () => {
+  await render(finishHalinowGroups(['B']));
+  await click(button('Grupy'));
+  const slots = host.querySelectorAll('.ta-group-readonly section')[4].querySelectorAll('li');
+  expect([...slots].map(li => li.textContent)).toEqual(['A1', 'B2 · NGKS Betoniarze', 'C1', 'D2']);
+  await click(button('Mecze'));
+  await change(field('Etap'), 'group:E');
+  expect(field('Mecz').selectedOptions[0].textContent).toContain('A1 — NGKS Betoniarze');
+  expect(host.querySelector('.tc-editor')).toBeNull();
+});
+
+test('Halinów opens the correct qualified teams, preserves the draw and retries a failed result save', async () => {
+  const save = jest.fn().mockRejectedValueOnce(new Error('Brak połączenia')).mockResolvedValueOnce(undefined);
+  await render(finishHalinowGroups(['A', 'B', 'C', 'D']), save);
+  await click(button('Mecze'));
+  await change(field('Etap'), 'group:E');
+  expect(field('Mecz').value).toBe('E-1');
+  expect(host.querySelector('.tc-editor-title').textContent).toContain('Pompa Team');
+  await change(field('Status meczu'), 'finished');
+  await change(field('Gole: Pompa Team'), '2');
+  await change(field('Gole: NGKS Betoniarze'), '0');
+  await submit(host.querySelector('.tc-editor'));
+  expect(host.querySelector('[role=alert]').textContent).toContain('Brak połączenia');
+  expect(field('Gole: Pompa Team').value).toBe('2');
+  await submit(host.querySelector('.tc-editor'));
+  expect(latest.matches).toHaveLength(66);
+  expect(latest.matches.find(match => match.id === 'E-1')).toMatchObject({
+    status: 'finished', homeScore: 2, awayScore: 0, homeTeamId: 'A5', awayTeamId: 'B4',
+    homeSource: { type: 'group', groupId: 'A', position: 1 }, awaySource: { type: 'group', groupId: 'B', position: 2 },
+  });
+  expect(latest.matches[0]).toMatchObject({ status: 'finished', homeScore: 0, awayScore: 1 });
+  expect(host.querySelector('.ta-next-game').textContent).toContain('18:12');
+});
+
+test('a Halinów scorekeeper can move to the next listed game without empty event inputs', async () => {
+  await render(halinowCup2026);
+  await click(button('Mecze'));
+  expect(host.querySelector('.tc-event-form')).toBeNull();
+  await change(field('Status meczu'), 'finished');
+  await change(field('Gole: Majanowscy i Partnerzy'), '2');
+  await change(field('Gole: Zefir Rżyska'), '0');
+  await submit(host.querySelector('.tc-editor'));
+  expect(host.querySelector('.ta-next-game').textContent).toContain('08:12');
+  await click(host.querySelector('.ta-next-game'));
+  expect(field('Mecz').value).toBe('A-2');
+  expect(latest.matches[0].homeScore).toBe(2);
 });

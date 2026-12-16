@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 import { publicSupabase, supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
-import { validateManagedTournament } from '../lib/tournamentManagement';
+import { validateManagedTournament, decideGroupTie } from '../lib/tournamentManagement';
 import { loadTournamentDocuments, saveTournamentDocument } from './tournamentRepository';
 import TournamentLiveCenter from '../components/TournamentLiveCenter';
 
@@ -23,6 +23,25 @@ beforeEach(() => {
 });
 
 describe('tournament repository', () => {
+  test('saves and reloads a manual tie decision in the revisioned tournament document', async () => {
+    const original = documentFor({ status: 'live', teams: [{ id: 'a', name: 'Alfa' }, { id: 'b', name: 'Beta' }],
+      groups: [{ id: 'g', name: 'Grupa A', teamIds: ['a', 'b'] }],
+      matches: [{ stage: 'group', groupId: 'g', id: 'm', status: 'finished', homeTeamId: 'a', awayTeamId: 'b',
+        homeScore: 0, awayScore: 0, events: [] }] });
+    const decided = decideGroupTie(original, 'g', ['b', 'a'], 'Losowanie');
+    let remote;
+    supabase.rpc.mockImplementationOnce((name, params) => {
+      remote = record(JSON.parse(JSON.stringify(params.p_document)), params.p_expected_revision + 1);
+      return chain({ data: [remote], error: null });
+    });
+    const saved = await saveTournamentDocument(decided, 6);
+    publicSupabase.from.mockReturnValueOnce(chain({ data: [remote], error: null }));
+    const [reloaded] = await loadTournamentDocuments();
+    expect(reloaded).toEqual(saved);
+    expect(reloaded._revision).toBe(7);
+    expect(reloaded.groups[0].tieDecisions).toEqual([{ teamIds: ['b', 'a'], reason: 'Losowanie' }]);
+  });
+
   test('reads through the public client and attaches only the confirmed revision', async () => {
     const query = chain({ data: [record()], error: null }); publicSupabase.from.mockReturnValue(query);
     const tournaments = await loadTournamentDocuments();

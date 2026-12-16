@@ -2,6 +2,8 @@
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../contexts/AuthContext";
 import AdminAlert from "./components/AdminAlert";
+import AdminLocalTyper from "./AdminLocalTyper";
+import { isLocalTyperPreview } from "../../components/games/typerSchedule";
 import {
   Vote,
   Target,
@@ -102,6 +104,7 @@ function TeamLogoThumb({ src, name, darkMode }) {
 
 export default function AdminControlCenter({ darkMode }) {
   const { isAdmin, canAny } = useAuth();
+  const localTyperPreview = isLocalTyperPreview();
   const [tab, setTab] = useState("polls");
   const [alert, setAlert] = useState({ type: null, message: null });
 
@@ -222,6 +225,7 @@ export default function AdminControlCenter({ darkMode }) {
   }, [loadMeta]);
 
   const loadTyperMatches = useCallback(async () => {
+    if (localTyperPreview) return;
     if (!typerForm.season_id || !typerForm.round) {
       setTyperMatches([]);
       setTyperSelectedIds([]);
@@ -300,7 +304,7 @@ export default function AdminControlCenter({ darkMode }) {
     } finally {
       setTyperLoading(false);
     }
-  }, [typerForm.season_id, typerForm.round, typerForm.league_id]);
+  }, [typerForm.season_id, typerForm.round, typerForm.league_id, localTyperPreview]);
 
   useEffect(() => {
     loadTyperMatches();
@@ -424,6 +428,7 @@ export default function AdminControlCenter({ darkMode }) {
   }
 
   async function handleSaveTyperConfig() {
+    if (localTyperPreview) return;
     if (!typerForm.season_id) {
       setAlert({ type: "error", message: "Wybierz sezon." });
       return;
@@ -645,7 +650,9 @@ export default function AdminControlCenter({ darkMode }) {
         </SectionCard>
       )}
 
-      {tab === "typer" && (
+      {tab === "typer" && localTyperPreview && !metaLoading && <AdminLocalTyper darkMode={darkMode} seasons={seasons} />}
+
+      {tab === "typer" && !localTyperPreview && (
         <SectionCard
           darkMode={darkMode}
           icon={<Target size={18} />}

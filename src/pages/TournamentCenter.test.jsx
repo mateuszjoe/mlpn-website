@@ -6,6 +6,8 @@ import { tournamentCatalog } from '../data/tournamentDemo';
 import { demoTournament as demo } from '../lib/__fixtures__/tournamentDemo';
 import { getTournamentStats, updateTournamentMatch } from '../lib/tournamentEngine';
 
+jest.mock('../lib/supabase', () => ({ publicSupabase: { rpc: jest.fn() } }));
+
 jest.mock('../components/TournamentShareTools', () => function MockShare({ tournament, basePath }) {
   return <a data-share href={basePath + '/' + tournament.slug}>Link do turnieju</a>;
 });
@@ -55,9 +57,28 @@ const button = text => [...host.querySelectorAll('button, a')].find(element => e
 const click = async element => act(async () => Simulate.click(element, { button: 0 }));
 const change = async (element, value) => act(async () => Simulate.change(element, { target: { value } }));
 
+test('a bronze game is featured before the final and listed first for its team', async () => {
+  const cup = { ...demo, isDemo: false, status: 'live', slug: 'test-bronze' };
+  const game = (index, stage, status, kickoff) => ({ id: stage + index, stage, status, kickoff, events: [],
+    homeTeamId: cup.teams[index].id, awayTeamId: cup.teams[index + 1].id,
+    homeScore: status === 'finished' ? 1 : null, awayScore: status === 'finished' ? 0 : null });
+  cup.matches = [
+    game(0, 'semifinal', 'finished', '2026-12-20T09:12:00+01:00'),
+    game(2, 'final', 'scheduled', '2026-12-20T10:00:00+01:00'),
+    game(0, 'third', 'scheduled', '2026-12-20T09:48:00+01:00'),
+  ];
+  localStorage.setItem('mlpn-tournament-favorite-v1:' + cup.slug, cup.teams[0].id);
+  await render(cup.slug, { initialCatalog: [cup] });
+  expect(host.querySelector('.tc-match.is-featured').textContent).toContain('09:48');
+  expect(host.querySelector('.tc-favorite-matches .tc-match').textContent).toContain('09:48');
+  await click(button('Wszystkie mecze'));
+  expect([...host.querySelectorAll('.tc-match-meta')].map(item => item.textContent.match(/\d\d:\d\d/)[0]))
+    .toEqual(['09:12', '09:48', '10:00']);
+});
+
 test('catalog is a compact list of real tournaments with direct links', async () => {
   tournamentCatalog.splice(tournamentCatalog.indexOf(demo), 1);
-  await render('home');
+  await render('archiwum');
   expect(host.querySelector('h1').textContent).toBe('Turnieje');
   const links = [...host.querySelectorAll('.tc-catalog-item a')];
   expect(links).toHaveLength(tournamentCatalog.length);
@@ -67,6 +88,134 @@ test('catalog is a compact list of real tournaments with direct links', async ()
   const link = links.find(element => element.querySelector('h2').textContent === archive.name);
   expect(link.getAttribute('href')).toBe(basePath + '/' + archive.slug);
   expect(button('Dodaj turniej')).toBeUndefined();
+});
+
+test('main tournament entry opens the nearest announcement with real registrations and contact channels', async () => {
+  const upcoming = { ...tournamentCatalog[0], date: '2099-12-20', groups: [], matches: [], schedulePartial: false, teams: demo.teams.slice(0, 2) };
+  await render('home', { initialCatalog: [upcoming] });
+  expect(host.querySelector('h1').textContent).toBe(upcoming.name);
+  expect(host.querySelector('.tc-catalog-list')).toBeNull();
+  expect(host.querySelector('.tr-team-count').getAttribute('aria-label')).toBe('Zgłoszone drużyny: 2');
+  expect(host.querySelector('a[href^="tel:"]')).not.toBeNull();
+  expect(host.querySelector('a[href^="mailto:"]')).not.toBeNull();
+  expect(host.querySelector('a[href*="facebook.com"]')).not.toBeNull();
+  await click(button('Formularz zgłoszeniowy'));
+  expect(host.querySelector('form[aria-label="Zgłoszenie drużyny"]').closest('[hidden]')).toBeNull();
+  const team = host.querySelector('.tr-team-list a');
+  expect(team.getAttribute('href')).toContain(`${basePath}/${upcoming.slug}/druzyna/`);
+  await click(team);
+  expect(host.querySelector('.tc-profile-heading h2').textContent).toBe(upcoming.teams[0].name);
+});
+
+test('Halinów shows both group phases, openings and the complete schedule before play starts', async () => {
+  await render('halinow-2026');
+  expect(host.querySelector('h1').textContent).toBe('Halinów Cup 2026');
+  expect(host.textContent).toContain('niedziela, 20 grudnia 2026');
+  const groups = host.querySelectorAll('.tc-draw-group');
+  expect(groups).toHaveLength(6);
+  expect(groups[1].textContent).toContain('RKS Mitoman');
+  expect(groups[2].textContent).toContain('Pioruny');
+  expect(host.querySelectorAll('.tc-draw-group li a')).toHaveLength(22);
+  expect(host.querySelectorAll('.tc-draw-openers a')).toHaveLength(18);
+  expect(host.textContent).toContain('66 meczów');
+  expect(groups[4].textContent).toContain('A1 – B2');
+  expect(groups[5].textContent).toContain('A2 – B1');
+  expect(host.textContent).not.toMatch(/Do ustalenia|po trzy pierwsze|undefined|null/i);
+  expect(host.textContent).not.toContain('08:36');
+  expect(host.querySelector('.tournament-registration')).toBeNull();
+  await click(button('Terminarz'));
+  const stage = host.querySelectorAll('.tc-filters select')[1];
+  const games = () => [...host.querySelectorAll('.tc-match')];
+  expect(games()).toHaveLength(66);
+  expect(games()[0].textContent).toContain('08:00');
+  expect(games()[65].textContent).toContain('21:00');
+  await change(stage, 'group:C');
+  expect(games()).toHaveLength(15);
+  expect(host.querySelectorAll('.tc-match')[1].textContent).toContain('Underdog');
+  await change(stage, 'phase:Grupy ćwierćfinałowe');
+  expect(games()).toHaveLength(12);
+  expect(games().slice(0, 4).map(game => game.textContent.match(/Grupa [EF]/)[0]))
+    .toEqual(['Grupa E', 'Grupa E', 'Grupa F', 'Grupa F']);
+  await change(stage, 'group:F');
+  expect(games()).toHaveLength(6);
+  await click(button('Grupy'));
+  expect(host.querySelectorAll('.tc-draw-group li')).toHaveLength(22);
+  expect(host.textContent).not.toContain('ex aequo');
+  await click(button('Grupy ćwierćfinałowe'));
+  expect(host.querySelectorAll('.tc-draw-source')).toHaveLength(8);
+  expect(host.querySelectorAll('.tc-draw-group li a')).toHaveLength(0);
+  expect(host.textContent).toContain('1. miejsce w grupie A');
+});
+
+test('Halinów medal games link to match details with explicit qualification routes', async () => {
+  await render('halinow-2026/drabinka');
+  expect([...host.querySelectorAll('.tc-finals-grid .tc-match')].map(match => [
+    match.querySelector('time').textContent,
+    ...[...match.querySelectorAll('.tc-slot')].map(slot => slot.textContent),
+  ])).toEqual([
+    ['20:24', 'E1', 'F2'], ['20:36', 'E2', 'F1'], ['20:48', 'P1', 'P2'], ['21:00', 'Z1', 'Z2'],
+  ]);
+  expect(host.querySelector('.tc-slot-key').textContent).toContain('zwycięzcy półfinałów');
+  expect(host.querySelector('.tc-slot-key').textContent).toContain('przegrani półfinałów');
+  expect(host.querySelector('.is-winner')).toBeNull();
+  await click(host.querySelector('.tc-finals-grid a[href$="/mecz/final"]'));
+  expect(host.textContent).toContain('Zwycięzca półfinału nr 1');
+  expect(host.textContent).toContain('Zwycięzca półfinału nr 2');
+});
+
+test('Halinów fills each qualifying place only once its source group is settled', async () => {
+  const cup = tournamentCatalog.find(item => item.slug === 'halinow-2026');
+  const liveCup = { ...cup, status: 'live', matches: cup.matches.map(match => {
+    if (match.groupId !== 'A') return match;
+    const homeWon = match.homeTeamId < match.awayTeamId;
+    return { ...match, status: 'finished', homeScore: homeWon ? 1 : 0, awayScore: homeWon ? 0 : 1 };
+  }) };
+  await render('halinow-2026/grupy', { initialCatalog: [liveCup] });
+  await click(button('Grupy ćwierćfinałowe'));
+  expect(host.querySelectorAll('.tc-draw-source')).toHaveLength(6);
+  const qualified = host.querySelectorAll('.tc-draw-group li a');
+  expect(qualified).toHaveLength(2);
+  expect(qualified[0].textContent).toContain('Majanowscy i Partnerzy');
+  expect(qualified[1].textContent).toContain('Zefir Rżyska');
+  await click(qualified[0]);
+  expect(host.querySelector('.tc-profile-heading').textContent).toContain('Grupa E');
+});
+
+test('main entry falls back to the latest completed tournament summary and verified awards', async () => {
+  const finished = tournamentCatalog.find(item => item.slug === 'halinowcup2025');
+  await render('home', { initialCatalog: [finished] });
+  expect(host.querySelector('h1').textContent).toBe(finished.name);
+  expect(host.querySelector('.tc-recap-heading h2').textContent).toBe('Podsumowanie');
+  expect(host.querySelector('.tc-champion').textContent).toContain('Pędzący Kombajn');
+  expect(host.querySelector('.tc-final-standings').textContent).toContain('Offside');
+  expect(host.querySelector('.tc-awards').textContent).toContain('Konrad Śliwka');
+  expect(host.querySelector('.tc-awards').textContent).toContain('Łukasz Trąbiński');
+  expect(host.querySelector('.tournament-registration')).toBeNull();
+  await click(button('Wszystkie turnieje'));
+  expect(host.querySelector('.tc-catalog-list')).not.toBeNull();
+});
+
+test('a started match takes precedence over registration even if the tournament status has not caught up', async () => {
+  const active = { ...demo, isDemo: false, status: 'upcoming' };
+  expect(active.matches.some(match => match.status === 'live')).toBe(true);
+  await render('home', { initialCatalog: [active] });
+  expect(host.querySelector('.tournament-registration')).toBeNull();
+  expect(host.querySelector('.tc-match.is-live')).not.toBeNull();
+});
+
+test('external sidebar receives active tournament sections and mobile selector navigates without a second desktop menu', async () => {
+  const navigation = jest.fn();
+  const navigate = jest.fn();
+  await act(async () => root.render(<TournamentCenter route={demo.slug + '/mecz/' + demo.matches[0].id}
+    catalog={[demo]} basePath={basePath} externalNavigation onNavigationChange={navigation} onNavigate={navigate} />));
+  const state = navigation.mock.calls.at(-1)[0];
+  expect(state.title).toBe(demo.name);
+  expect(state.items.find(item => item.active).id).toBe(demo.slug + '/mecze');
+  expect(state.items.map(item => item.label)).toEqual(expect.arrayContaining(['Faza grupowa', 'Faza pucharowa', 'Statystyki', 'Wszystkie turnieje']));
+  expect(state.items.some(item => item.kind === 'organizator')).toBe(false);
+  expect(host.querySelector('.tc-tabs')).toBeNull();
+  await change(host.querySelector('.tc-mobile-sections select'), 'grupy');
+  expect(navigate).toHaveBeenCalledWith(demo.slug + '/grupy');
 });
 
 test('team and player hyperlinks stay inside the unlisted preview and open useful profiles', async () => {
@@ -125,7 +274,7 @@ test('a rejected shared save leaves visible results and revision unchanged', asy
 
 test('admin creation awaits persistence and opens the new tournament organizer', async () => {
   const create = jest.fn(async next => ({ ...next, _revision: 1 }));
-  await render('home', { canManage: true, create });
+  await render('archiwum', { canManage: true, create });
   await click(button('Dodaj turniej'));
   host.querySelector('input[name=name]').value = 'Nowy Puchar';
   host.querySelector('input[name=date]').value = '2026-12-20';
@@ -224,7 +373,7 @@ test('round-of-16 appears before quarterfinals in the bracket and schedule filte
 });
 
 test('partial catalogue uses verified participant totals and sorts unknown dates by known year', async () => {
-  await render('home');
+  await render('archiwum');
   const items = [...host.querySelectorAll('.tc-catalog-item')];
   const old = items.find(item => item.textContent.includes('Puchar Ligi MLPN 2023'));
   const recent = items.find(item => item.textContent.includes('Puchar Ligi MLPN 2026'));

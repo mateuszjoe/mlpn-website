@@ -1,6 +1,35 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { config, createTournamentPreviewHtml, createTournamentPreviewManifest, getTournamentPreviewRoutes } = require('./tournamentPreviewHtml.cjs');
+const { createTournamentHtml, createTournamentManifest, getTournamentRoutes } = require('./tournamentPreviewHtml.cjs');
+
+test('public tournament HTML and worker scope are independent of old QR links and install identities', () => {
+  const html = '<html><head><link rel="manifest" href="/manifest.json"></head></html>';
+  const source = createTournamentHtml(html);
+  assert.ok(source.includes('href="/turnieje/manifest.webmanifest"'));
+  assert.doesNotMatch(source, /noindex|podglad-|no-referrer/);
+  const manifest = createTournamentManifest();
+  for (const key of ['start_url', 'scope', 'id']) assert.equal(manifest[key], '/turnieje/');
+  assert.equal(manifest.name, 'Turnieje MLPN');
+  assert.deepEqual(manifest.icons.map(icon => icon.sizes), ['192x192', '512x512']);
+  const archives = require('../../src/data/tournamentArchives.json');
+  const paths = getTournamentRoutes(archives);
+  assert.ok(paths.includes('turnieje/archiwum'));
+  assert.ok(paths.includes('turnieje/halinow-2026/grupy'));
+  assert.deepEqual(paths.map(route => route.replace(/^turnieje/, config.slug)), getTournamentPreviewRoutes(archives));
+});
+
+test('a project-hosted preview keeps the manifest, scope and icons under its own base path', () => {
+  const options = { basePath: '/mlpn-preview', preview: true };
+  const path = '/mlpn-preview/' + config.slug + '/';
+  const html = createTournamentHtml('<head><link rel="manifest" href="/mlpn-preview/manifest.json"></head>', options);
+  assert.match(html, /noindex/);
+  assert.ok(html.includes('href="' + path + 'manifest.webmanifest"'));
+  const manifest = createTournamentManifest(options);
+  assert.equal(manifest.scope, path);
+  assert.ok(manifest.icons.every(icon => icon.src.startsWith('/mlpn-preview/')));
+  assert.throws(() => createTournamentManifest({ basePath: '/../../x' }), /Unsafe/);
+});
 
 test('tournament HTML ships static noindex and no-referrer before scripts, preserving public HTML', () => {
   const source = '<html><head><link rel="manifest" href="/manifest.json" crossorigin="use-credentials"><link rel="icon" href="/logo1.png"><script src="/app.js"></script></head><body></body></html>';

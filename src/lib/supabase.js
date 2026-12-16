@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { createReadOnlyPreviewFetch, IS_REVIEW_PREVIEW } from './readOnlyPreview';
 
 const supabaseUrl = process.env.REACT_APP_SUPABASE_URL;
 const supabaseAnonKey = process.env.REACT_APP_SUPABASE_ANON_KEY;
@@ -10,21 +11,10 @@ if (!supabaseUrl || !supabaseAnonKey) {
   );
 }
 
-// Klient z autoryzacją (do logowania, operacji admina)
-export const supabase = createClient(
-  supabaseUrl || '',
-  supabaseAnonKey || '',
-  {
-    auth: {
-      detectSessionInUrl: false,
-      flowType: 'pkce',
-      storageKey: 'mlpn-auth',
-    },
-  }
-);
+const previewFetch = IS_REVIEW_PREVIEW ? createReadOnlyPreviewFetch({ supabaseUrl, anonKey: supabaseAnonKey }) : undefined;
 
-// Klient publiczny — zawsze anon key, nigdy nie czeka na refresh tokena.
-// Używany do odczytu danych publicznych (tabele, mecze, statystyki).
+// Public reads in the review site always use the anonymous key and never reuse
+// an authenticated session from another site on the same GitHub Pages origin.
 export const publicSupabase = createClient(
   supabaseUrl || '',
   supabaseAnonKey || '',
@@ -33,7 +23,21 @@ export const publicSupabase = createClient(
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
-      storageKey: 'mlpn-public',
+      storageKey: IS_REVIEW_PREVIEW ? 'mlpn-review-public' : 'mlpn-public',
+    },
+    ...(previewFetch ? { global: { fetch: previewFetch } } : {}),
+  }
+);
+
+// In review mode every consumer gets the same guarded anonymous client.
+export const supabase = IS_REVIEW_PREVIEW ? publicSupabase : createClient(
+  supabaseUrl || '',
+  supabaseAnonKey || '',
+  {
+    auth: {
+      detectSessionInUrl: false,
+      flowType: 'pkce',
+      storageKey: 'mlpn-auth',
     },
   }
 );

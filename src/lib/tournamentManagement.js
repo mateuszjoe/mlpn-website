@@ -1,9 +1,10 @@
-import { resolveTournamentMatches, updateTournamentMatch } from './tournamentEngine';
+import { getGroupTies, resolveTournamentMatches, syncQualifiedGroups, validateMatch } from './tournamentEngine';
+import { checkTournamentSchedule, tournamentMatchEnd } from './tournamentSchedule';
 
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const fail = message => { throw new Error(message); };
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
-const settingsFields = new Set(['name', 'slug', 'date', 'location', 'description', 'timezone', 'matchMinutes', 'rules', 'status']);
+const settingsFields = new Set(['name', 'slug', 'date', 'location', 'description', 'timezone', 'matchMinutes', 'rules', 'status', 'registration']);
 const criteriaIds = ['points', 'headToHead', 'goalDifference', 'goalsScored'];
 const active = match => match.status !== 'scheduled' || match.homeScore != null || match.awayScore != null || match.homePenalties != null || match.awayPenalties != null || !!match.events?.length;
 const clone = value => {
@@ -65,6 +66,29 @@ function normalizePlayer(player) {
     number: player.number == null || player.number === '' ? null : integer(player.number, 'Numer zawodnika', 0, 999) };
 }
 
+function normalizeRegistration(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Nieprawidłowe ustawienia zapisów.');
+  const allowed = ['phone', 'email', 'facebookUrl', 'open', 'maxTeams'];
+  if (Object.keys(input).some(key => !allowed.includes(key))) fail('Nieprawidłowe pola zapisów.');
+  const phone = text(input.phone ?? '', 'telefon do zapisów', false, 40);
+  if (phone && (!/^\+?[\d ()-]+$/.test(phone) || phone.replace(/\D/g, '').length < 6 || phone.replace(/\D/g, '').length > 15)) fail('Podaj prawidłowy telefon do zapisów.');
+  const email = text(input.email ?? '', 'e-mail do zapisów', false, 254).toLowerCase();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('Podaj prawidłowy e-mail do zapisów.');
+  const facebookUrl = text(input.facebookUrl ?? '', 'Facebook do zapisów', false, 2000);
+  if (facebookUrl) {
+    let url;
+    try { url = new URL(facebookUrl); } catch { fail('Podaj prawidłowy adres Facebooka lub Messengera.'); }
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:' || url.username || url.password ||
+      !(host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'm.me' || host === 'messenger.com' || host.endsWith('.messenger.com'))) {
+      fail('Podaj adres HTTPS Facebooka lub Messengera.');
+    }
+  }
+  if (own(input, 'open') && typeof input.open !== 'boolean') fail('Nieprawidłowy status zapisów.');
+  const maxTeams = input.maxTeams == null || input.maxTeams === '' ? null : integer(input.maxTeams, 'Limit drużyn', 2, 128);
+  return { phone, email, facebookUrl, open: input.open !== false, maxTeams };
+}
+
 function normalizeTeam(team) {
   if (!team || typeof team !== 'object' || !Array.isArray(team.players ?? [])) fail('Nieprawidłowe dane drużyny.');
   const logo = text(team.logo ?? '', 'logo', false, 2000);
@@ -92,6 +116,7 @@ export function validateManagedTournament(input) {
   }
   tournament.location = text(tournament.location ?? '', 'miejsce turnieju', false, 250);
   tournament.description = text(tournament.description ?? '', 'opis turnieju', false, 10000);
+  if (own(tournament, 'registration')) tournament.registration = normalizeRegistration(tournament.registration);
   tournament.timezone = tournament.timezone || 'Europe/Warsaw';
   try { new Intl.DateTimeFormat('pl', { timeZone: tournament.timezone }).format(new Date()); } catch { fail('Nieprawidłowa strefa czasowa.'); }
   if (!['upcoming', 'live', 'completed', 'archived'].includes(tournament.status)) fail('Nieprawidłowy status turnieju.');
@@ -117,11 +142,24 @@ export function validateManagedTournament(input) {
     }
     const result = { ...group, id: identifier(group.id), name: text(group.name, 'nazwa grupy', true, 100), phase, teamIds,
       numEncounters: integer(group.numEncounters ?? 1, 'Liczba spotkań każdej pary', 1, 2) };
-    if (group.advancing != null) result.advancing = integer(group.advancing, 'Liczba awansów z grupy', 0, Math.max(0, teamIds.length));
+    if (group.teamSources !== undefined && (!Array.isArray(group.teamSources) || group.teamSources.length < 2 ||
+        group.teamSources.length > tournament.teams.length)) fail('Nieprawidłowa lista awansów do grupy.');
+    if (group.advancing != null) result.advancing = integer(group.advancing, 'Liczba awansów z grupy', 0, group.teamSources?.length ?? teamIds.length);
     return result;
   });
   unique(tournament.groups.map(group => group.id), 'Grupy');
   const groups = new Map(tournament.groups.map(group => [group.id, group]));
+  const qualifications = new Set();
+  for (const group of tournament.groups) {
+    for (const source of group.teamSources || []) {
+      const previous = groups.get(source?.groupId);
+      if (source?.type !== 'group' || !previous || previous.phase >= group.phase) fail('Awans musi prowadzić z wcześniejszej fazy.');
+      source.position = integer(source.position, 'Miejsce w grupie', 1, previous.teamSources?.length ?? previous.teamIds.length);
+      const key = [group.phase, source.groupId, source.position].join(':');
+      if (qualifications.has(key)) fail('Powtórzone miejsce awansu do fazy grupowej.');
+      qualifications.add(key);
+    }
+  }
   unique(tournament.matches.map(match => identifier(match.id)), 'Mecze');
   const matches = new Map(tournament.matches.map(match => [match.id, match]));
   for (const match of tournament.matches) {
@@ -133,6 +171,7 @@ export function validateManagedTournament(input) {
       else if (typeof match[field] !== 'number' || !Number.isInteger(match[field]) || match[field] < 0 || match[field] > 999) fail('Wynik musi być liczbą całkowitą od 0 do 999.');
     }
     if (match.kickoff) checkedKickoff(match.kickoff);
+    if (match.durationMinutes != null) match.durationMinutes = integer(match.durationMinutes, 'Długość meczu', 1, 180);
     match.court = text(match.court ?? '', 'boisko', false, 100);
     if (match.status === 'scheduled' && active(match)) fail('Mecz nadchodzący nie może mieć wyniku ani zdarzeń. Zmień jego status.');
     if (match.homeTeamId && !teams.has(match.homeTeamId)) fail('Mecz zawiera nieistniejącą drużynę.');
@@ -140,13 +179,20 @@ export function validateManagedTournament(input) {
     if (match.homeTeamId && match.homeTeamId === match.awayTeamId) fail('Drużyna nie może grać sama ze sobą.');
     if (match.stage === 'group') {
       const group = groups.get(match.groupId);
-      if (!group || !group.teamIds.includes(match.homeTeamId) || !group.teamIds.includes(match.awayTeamId)) fail('Uczestnicy meczu nie należą do jego grupy.');
+      if (!group) fail('Uczestnicy meczu nie należą do jego grupy.');
+      if (group.teamSources) {
+        const seeds = [match.homeSource, match.awaySource].map(source => group.teamSources.findIndex(slot =>
+          source?.type === 'group' && slot.groupId === source.groupId && slot.position === source.position));
+        if (seeds.includes(-1) || seeds[0] === seeds[1]) fail('Nieprawidłowe miejsca awansu do meczu grupowego.');
+      } else if (!group.teamIds.includes(match.homeTeamId) || !group.teamIds.includes(match.awayTeamId)) {
+        fail('Uczestnicy meczu nie należą do jego grupy.');
+      }
     }
     for (const source of [match.homeSource, match.awaySource].filter(Boolean)) {
       if (source.type === 'group') {
         const group = groups.get(source.groupId);
         if (!group) fail('Awans wskazuje nieistniejącą grupę.');
-        source.position = integer(source.position, 'Miejsce w grupie', 1, group.teamIds.length);
+        source.position = integer(source.position, 'Miejsce w grupie', 1, group.teamSources?.length ?? group.teamIds.length);
       } else if (!['winner', 'loser'].includes(source.type) || !matches.has(source.matchId)) fail('Awans wskazuje nieistniejący mecz.');
     }
   }
@@ -160,12 +206,29 @@ export function validateManagedTournament(input) {
     visiting.delete(id); visited.add(id);
   }
   matches.forEach(match => visit(match.id));
+  if (syncQualifiedGroups(tournament).some((group, i) => group !== tournament.groups[i])) {
+    fail('Skład kolejnej grupy nie odpowiada wynikom wcześniejszej fazy.');
+  }
+  for (const group of tournament.groups) {
+    if (!own(group, 'tieDecisions')) continue;
+    if (!Array.isArray(group.tieDecisions) || group.tieDecisions.length > group.teamIds.length / 2) {
+      fail('Nieprawidłowa liczba rozstrzygnięć w grupie.');
+    }
+    const ties = getGroupTies(tournament, group.id);
+    if (group.tieDecisions.some(item => !item || !ties.some(tie => tie.decision === item))) {
+      fail('Rozstrzygnięcie musi obejmować dokładnie drużyny z równym dorobkiem w zakończonej grupie.');
+    }
+    group.tieDecisions = group.tieDecisions.map(({ teamIds, reason }) => ({ teamIds, reason: reason.trim() }));
+  }
   const resolved = resolveTournamentMatches(tournament);
   resolved.forEach((match, index) => {
     const original = tournament.matches[index];
     if (active(original)) {
       if (match.homeTeamId !== original.homeTeamId || match.awayTeamId !== original.awayTeamId) fail('Uczestnicy rozegranego meczu nie pasują do awansów.');
-      updateTournamentMatch(tournament, match.id, {});
+      validateMatch(tournament, match);
+    } else if (groups.get(original.groupId)?.teamSources &&
+        (match.homeTeamId !== original.homeTeamId || match.awayTeamId !== original.awayTeamId)) {
+      fail('Uczestnicy meczu nie odpowiadają awansom z poprzedniej fazy.');
     }
   });
   return tournament;
@@ -180,15 +243,38 @@ export function createManagedTournament(fields) {
     rules: fields.rules || {}, teams: [], groups: [], matches: [] });
 }
 
+export function decideGroupTie(input, groupId, order, reason) {
+  const tournament = validateManagedTournament(input);
+  const group = tournament.groups.find(item => item.id === groupId);
+  const tie = Array.isArray(order) && getGroupTies(tournament, groupId).find(item =>
+    item.teamIds.length === order.length && item.teamIds.every(id => order.includes(id)));
+  if (!tie) fail('Wskaż wszystkie drużyny z równym dorobkiem po zakończeniu grupy.');
+  const decision = { teamIds: [...order], reason: text(reason, 'uzasadnienie rozstrzygnięcia', true, 200) };
+  group.tieDecisions = [...(group.tieDecisions || []).filter(item => item !== tie.decision), decision];
+  tournament.groups = syncQualifiedGroups(tournament);
+  const resolved = resolveTournamentMatches(tournament);
+  if (resolved.some((match, index) => active(match) &&
+    (match.homeTeamId !== tournament.matches[index].homeTeamId || match.awayTeamId !== tournament.matches[index].awayTeamId))) {
+    fail('Zmiana kolejności naruszyłaby obsadę rozpoczętego meczu.');
+  }
+  tournament.matches = resolved;
+  return validateManagedTournament(tournament);
+}
+
 export function updateTournamentSettings(input, patch) {
   const tournament = validateManagedTournament(input);
   if (!patch || Object.keys(patch).some(key => !settingsFields.has(key))) fail('Nieprawidłowe pola ustawień turnieju.');
   const rules = own(patch, 'rules') ? normalizeRules({ ...tournament.rules, ...patch.rules }) : tournament.rules;
   if (!same(rules, tournament.rules) && tournament.matches.some(active)) fail('Nie można zmienić punktacji ani kryteriów po rozpoczęciu meczów.');
+  if (patch.status === 'completed' && tournament.schedulePartial) fail('Najpierw uzupełnij terminarz turnieju.');
   if (patch.status === 'completed' && (!tournament.matches.length || tournament.matches.some(match => match.status !== 'finished'))) fail('Najpierw zakończ wszystkie mecze turnieju.');
   if (patch.status === 'upcoming' && tournament.matches.some(active)) fail('Turniej ma rozpoczęte mecze i nie może być oznaczony jako nadchodzący.');
   if (patch.status === 'live' && !tournament.matches.some(active)) fail('Najpierw rozpocznij przynajmniej jeden mecz.');
-  return validateManagedTournament({ ...tournament, ...clone(patch), rules });
+  const next = validateManagedTournament({ ...tournament, ...clone(patch), rules });
+  if (next.matchMinutes !== tournament.matchMinutes && !next.isImported) {
+    checkTournamentSchedule(next, new Set(next.matches.filter(match => !match.durationMinutes).map(match => match.id)));
+  }
+  return next;
 }
 
 export function upsertTournamentTeam(input, values) {
@@ -289,19 +375,6 @@ function roundRobin(teamIds) {
 const emptyMatch = (id, stage) => ({ id, stage, groupId: null, homeTeamId: null, awayTeamId: null, homeScore: null, awayScore: null,
   homePenalties: null, awayPenalties: null, status: 'scheduled', events: [] });
 
-function checkScheduleCollisions(generated, preserved, defaultDuration) {
-  for (const match of generated) for (const other of preserved) {
-    if (!match.kickoff || !other.kickoff) continue;
-    const starts = Date.parse(match.kickoff); const otherStarts = Date.parse(other.kickoff);
-    const ends = starts + (match.durationMinutes ?? defaultDuration) * 60000;
-    const otherEnds = otherStarts + (other.durationMinutes ?? defaultDuration) * 60000;
-    if (starts >= otherEnds || otherStarts >= ends) continue;
-    const sameCourt = match.court && match.court === other.court;
-    const sameTeam = [match.homeTeamId, match.awayTeamId].filter(Boolean).some(id => [other.homeTeamId, other.awayTeamId].includes(id));
-    if (sameCourt || sameTeam) fail('Nowy terminarz koliduje z zachowanym meczem: boisko lub drużyna są już zajęte.');
-  }
-}
-
 export function generateTournamentSchedule(input, options = {}) {
   const tournament = validateManagedTournament(input);
   const groupIds = options.groupIds || tournament.groups.map(group => group.id);
@@ -328,9 +401,18 @@ export function generateTournamentSchedule(input, options = {}) {
     slot += Math.ceil(fixtures.length / config.courts.length);
   }
   const preserved = tournament.matches.filter(match => !(match.stage === 'group' && groupIds.includes(match.groupId)));
-  checkScheduleCollisions(generated, preserved, tournament.matchMinutes || config.durationMinutes);
-  return validateManagedTournament({ ...tournament, matchMinutes: config.durationMinutes,
-    groups: tournament.groups.map(group => rounds.find(item => item.group.id === group.id)?.group || group), matches: [...preserved, ...generated] });
+  // Move only dependent, unstarted rounds and retain their relative times, courts and breaks.
+  const readyAt = Math.max(...generated.map(match => tournamentMatchEnd(match, config.durationMinutes))) + config.breakMinutes * 60000;
+  const firstKnockout = Math.min(...preserved.filter(match => affected.has(match.id) && match.kickoff)
+    .map(match => Date.parse(match.kickoff)));
+  const delay = Math.max(0, readyAt - firstKnockout);
+  const remaining = preserved.map(match => delay && affected.has(match.id) && match.kickoff
+    ? { ...match, kickoff: new Date(Date.parse(match.kickoff) + delay).toISOString() } : match);
+  const next = { ...tournament, matchMinutes: config.durationMinutes,
+    groups: tournament.groups.map(group => rounds.find(item => item.group.id === group.id)?.group || group),
+    matches: [...generated, ...remaining] };
+  checkTournamentSchedule(next, new Set([...affected, ...generated.map(match => match.id)]));
+  return validateManagedTournament(next);
 }
 
 function groupSeeds(groups, count) {
@@ -366,7 +448,7 @@ export function generateTournamentBracket(input, options = {}) {
   const duration = integer(options.durationMinutes ?? tournament.matchMinutes ?? 12, 'Długość meczu', 1, 180);
   const interval = integer(options.breakMinutes ?? 3, 'Przerwa między meczami', 0, 120);
   const groupEnd = Math.max(...tournament.matches.filter(match => match.stage === 'group' && match.kickoff).map(match =>
-    Date.parse(match.kickoff) + (match.durationMinutes ?? tournament.matchMinutes ?? duration) * 60000));
+    tournamentMatchEnd(match, tournament.matchMinutes ?? duration)));
   const fallbackStart = Number.isFinite(groupEnd) ? new Date(groupEnd + interval * 60000).toISOString() : null;
   const config = schedulingOptions(tournament, options, fallbackStart);
   if (Number.isFinite(groupEnd) && Date.parse(config.startTime) < groupEnd + interval * 60000) fail('Faza pucharowa musi zaczynać się po meczach grupowych i przerwie.');
@@ -394,6 +476,10 @@ export function generateTournamentBracket(input, options = {}) {
   const next = { ...tournament, groups: tournament.groups.map(group => qualifiersByGroup.has(group.id) ?
     { ...group, advancing: qualifiersByGroup.get(group.id).length, qualifiedPositions: qualifiersByGroup.get(group.id), playoffPositions: [] } : group),
     matches: [...tournament.matches.filter(match => match.stage === 'group'), ...generated] };
+  // Finishing the last group game may have temporarily completed the tournament
+  // when the bracket had not been drawn yet.
+  if (next.status === 'completed' && next.matches.some(active)) next.status = 'live';
   next.matches = resolveTournamentMatches(next);
+  checkTournamentSchedule(next, new Set(generated.map(match => match.id)));
   return validateManagedTournament(next);
 }

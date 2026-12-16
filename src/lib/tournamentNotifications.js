@@ -1,7 +1,8 @@
+import { withAppBasePath } from './appPaths';
 const KEY_PREFIX = "mlpn:tournament-follow:v1:";
 
 function tournamentBasePath(basePath) {
-  const value = String(basePath || "/turnieje").replace(/\/+$/, "");
+  const value = String(withAppBasePath(basePath || "/turnieje")).replace(/\/+$/, "");
   if (!/^\/(?:[a-z0-9-]+\/?)+$/i.test(value)) throw new Error("Nieprawidłowy adres sekcji turniejów.");
   return value;
 }
@@ -81,7 +82,7 @@ export async function showTournamentTestNotification(tournament, basePath = "/tu
   await waitUntilActive(registration);
   await registration.showNotification(`Test · ${tournament.name}`, {
     body: "Tak będzie wyglądać powiadomienie z turnieju MLPN. To test na tym urządzeniu, bez wysyłki do innych osób.",
-    icon: "/logo1.png",
+    icon: withAppBasePath("/logo1.png"),
     tag: `mlpn-tournament-test-${tournament.id}`,
     data: { url: tournamentUrl(tournament, base) },
   });
