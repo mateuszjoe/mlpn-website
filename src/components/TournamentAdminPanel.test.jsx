@@ -71,8 +71,47 @@ test('stale data cannot overwrite another administrator and a deliberate refresh
   expect(record._revision).toBe(4);
 });
 
-test.each([[false, true], [true, false]])('admin required, active status required (%s, %s)', async (isAdmin, isAccountActive) => {
+test.each([[false, true], [true, false]])('staff without grants and inactive admins cannot edit (%s, %s)', async (isAdmin, isAccountActive) => {
   useAuth.mockReturnValue({ user: { id: 'other' }, isAdmin, isAccountActive });
+  await mount();
+  expect(host.querySelector('.ta-console')).toBeNull();
+  expect(saveTournamentDocument).not.toHaveBeenCalled();
+});
+
+test('active scorekeepers inherit only live results for managed tournaments, even after reloading', async () => {
+  useAuth.mockReturnValue({ user: { id: 'ref' }, isAdmin: false, isAccountActive: true, can: key => key === 'results.enter' });
+  const unrelated = [
+    { isImported: true }, { isPartialArchive: true }, { isManaged: false }, { status: 'archived' }, { _revision: 0 },
+  ].map((fields, i) => ({ ...record, slug: 'other-' + i, ...fields }));
+  loadTournamentDocuments.mockImplementation(async () => [record, ...unrelated]);
+  await mount();
+  expect([...host.querySelectorAll('.ta-console-tools option')].map(option => option.value)).toEqual([record.slug]);
+  expect(host.querySelector('.ta-tabs').textContent).toBe('Mecze');
+  expect(host.querySelector('.ta-console-warn')).toBeNull();
+  await click(button('Rozpocznij mecz'));
+  await click(host.querySelector('[aria-label^="Dodaj gola"]'));
+  expect(record.matches[0]).toMatchObject({ status: 'live', homeScore: 1 });
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  await click(button('Odśwież'));
+  expect(host.querySelector('.tme-score input').value).toBe('1');
+  await click(button('Zakończ mecz'));
+  expect(record.matches[0].status).toBe('finished');
+  expect(host.querySelector('.tc-editor')).toBeNull();
+  expect(saveTournamentDocument.mock.calls.map(([, revision]) => revision)).toEqual([2, 3, 4]);
+});
+
+test('results editors can revisit completed managed tournaments without inheriting the admin tools', async () => {
+  useAuth.mockReturnValue({ user: { id: 'editor' }, isAccountActive: true, can: key => key === 'results.edit' });
+  record = { ...record, status: 'completed', matches: [{ ...record.matches[0], status: 'finished', homeScore: 2, awayScore: 1 }] };
+  await mount();
+  expect(host.querySelector('.tme-score input').value).toBe('2');
+  expect(host.querySelector('.ta-timing,.ta-generators')).toBeNull();
+  expect(button('Wyróżnienia')).toBeUndefined();
+  expect(button('Ustawienia')).toBeUndefined();
+});
+
+test('inactive staff cannot use their season grants', async () => {
+  useAuth.mockReturnValue({ user: { id: 'paused' }, isAccountActive: false, can: () => true });
   await mount();
   expect(host.querySelector('.ta-console')).toBeNull();
   expect(saveTournamentDocument).not.toHaveBeenCalled();

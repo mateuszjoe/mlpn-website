@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { tournamentAccess } from '../lib/tournamentPermissions';
 import { tournamentCatalog } from '../data/tournamentDemo';
 import { withHalinowDraw } from '../data/halinowCup2026';
 import { loadTournamentDocuments, saveTournamentDocument, TournamentRepositoryError } from '../services/tournamentRepository';
@@ -13,8 +14,9 @@ const mergeCatalog = documents => {
 };
 
 export default function TournamentLiveCenter(props) {
-  const { user, isAdmin, isAccountActive } = useAuth();
-  const canManage = Boolean(user && isAdmin === true && isAccountActive === true);
+  const rights = tournamentAccess(useAuth());
+  // The public organizer tab includes tournament creation and is for admins only.
+  const canManage = props.adminPanel ? Object.values(rights).some(Boolean) : rights.admin;
   const [catalog, setCatalog] = useState(fallbackCatalog);
   const [storageReady, setStorageReady] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -85,9 +87,9 @@ export default function TournamentLiveCenter(props) {
   const manualReload = useCallback(() => reload({ force: true }), [reload]);
 
   if (props.adminPanel) return canManage
-    ? <TournamentAdminPanel darkMode={props.darkMode} catalog={catalog} storageReady={storageReady}
+    ? <TournamentAdminPanel access={rights} darkMode={props.darkMode} catalog={catalog} storageReady={storageReady}
         loadError={loadError} onSave={save} onReload={manualReload} />
-    : <p role="alert">Zarządzanie turniejem wymaga aktywnego konta administratora.</p>;
+    : <p role="alert">Brak uprawnień do obsługi turniejów.</p>;
 
   return <TournamentCenter {...props} catalog={catalog} canManage={canManage}
     onSave={save} onCreate={create} storageReady={storageReady} loadError={loadError} onReload={manualReload} />;

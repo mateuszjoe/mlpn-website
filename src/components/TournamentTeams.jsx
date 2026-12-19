@@ -28,9 +28,15 @@ function TeamForm({ team, submit, onSaved, busy }) {
   </form>;
 }
 
-function Roster({ tournament, team, submit, busy }) {
+function Roster({ tournament, team, submit, busy, access }) {
   const [deleting, setDeleting] = useState('');
-  const [form, setForm] = useState({ name: '', number: '' });
+  const [draft, setForm] = useState({ name: '', number: '' });
+  const canAdd = access?.admin || access?.roster || access?.playerCreate;
+  const canRemove = access?.admin || access?.roster || access?.playerDelete;
+  const canEdit = id => access?.admin || (access?.playerEdit &&
+    !tournament.awards?.some(award => award.playerId === id));
+  const form = draft.id && (!canEdit(draft.id) || !team.players?.some(player => player.id === draft.id))
+    ? { name: '', number: '' } : draft;
   const clear = () => setForm({ name: '', number: '' });
   const save = event => submit(event, current => upsertTournamentPlayer(current, team.id, {
     ...form, number: form.number === '' ? null : Number(form.number),
@@ -41,7 +47,7 @@ function Roster({ tournament, team, submit, busy }) {
   });
   return <section className="ta-roster">
     <h3>Kadra · {team.name}</h3>
-    <form className="ta-form ta-player-form" onSubmit={save}>
+    {(canAdd || form.id) && <form className="ta-form ta-player-form" onSubmit={save}>
       <div className="ta-grid">
         <label>Imię i nazwisko<input required maxLength={150} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
         <label>Numer<input type="number" min="0" max="999" value={form.number} onChange={event => setForm({ ...form, number: event.target.value })} /></label>
@@ -50,22 +56,23 @@ function Roster({ tournament, team, submit, busy }) {
         {form.id && <button type="button" className="ta-secondary" onClick={clear}>Anuluj edycję</button>}
         <button type="submit" className="ta-primary" disabled={busy}><Save size={15} />{form.id ? 'Zapisz zawodnika' : 'Dodaj zawodnika'}</button>
       </div>
-    </form>
+    </form>}
     <ul className="ta-person-list">{(team.players || []).map(person => {
       const lock = tournamentPlayerLock(tournament, person.id);
+      const editable = canEdit(person.id);
       return <li key={person.id}>
         <span className="ta-number">{person.number ?? '—'}</span>
         <span className="ta-person-name">{person.name}{lock && <small>{lock}</small>}</span>
-        {deleting === person.id ? <span className="ta-confirm">
+        {canRemove && !lock && deleting === person.id ? <span className="ta-confirm">
           <span>Usunąć zawodnika?</span>
           <button type="button" className="ta-danger" onClick={() => remove(person.id)}>Usuń</button>
           <button type="button" className="ta-secondary" onClick={() => setDeleting('')}>Anuluj</button>
-        </span> : <span className="ta-row-actions">
-          <button type="button" className="ta-link" onClick={() => {
+        </span> : (editable || canRemove) && <span className="ta-row-actions">
+          {editable && <button type="button" className="ta-link" onClick={() => {
             setDeleting(''); setForm({ id: person.id, name: person.name, number: person.number ?? '' });
-          }}>Edytuj</button>
-          <button type="button" className="ta-icon" aria-label={'Usuń zawodnika ' + person.name}
-            title={lock || 'Usuń zawodnika'} disabled={!!lock} onClick={() => setDeleting(person.id)}><Trash2 size={15} /></button>
+          }}>Edytuj</button>}
+          {canRemove && <button type="button" className="ta-icon" aria-label={'Usuń zawodnika ' + person.name}
+            title={lock || 'Usuń zawodnika'} disabled={!!lock} onClick={() => setDeleting(person.id)}><Trash2 size={15} /></button>}
         </span>}
       </li>;
     })}</ul>
@@ -73,13 +80,13 @@ function Roster({ tournament, team, submit, busy }) {
   </section>;
 }
 
-function TeamChange({ tournament, team, links, candidates, replacing, submit, onClose, busy }) {
+function TeamChange({ tournament, team, links, candidates, replacing, submit, onClose, busy, admin }) {
   const [replacement, setReplacement] = useState('');
   const teamName = id => tournament.teams.find(item => item.id === id)?.name || 'Do ustalenia';
   const time = new Intl.DateTimeFormat('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: tournament.timezone || 'Europe/Warsaw' });
   const save = event => submit(event, current => replacing
     ? replaceTournamentTeam(current, team.id, replacement)
-    : removeTournamentTeam(current, team.id, { removeFixtures: true }), () => onClose(replacement));
+    : removeTournamentTeam(current, team.id, { removeFixtures: admin }), () => onClose(replacement));
   return <form className="ta-form ta-team-change" onSubmit={save}>
     <strong>{replacing ? 'Zastąpić' : 'Usunąć'} drużynę {team.name}?</strong>
     <p>{links.groups.map(group => group.name).join(', ') || 'Bez grupy'} · Zawodników do usunięcia: {team.players?.length || 0}</p>
@@ -141,16 +148,23 @@ function GroupEntry({ tournament, team, openings, submit, busy }) {
   </form>;
 }
 
-export default function Teams({ tournament, submit, busy }) {
+export default function Teams({ tournament, submit, busy, access = { admin: true } }) {
   const [selected, setSelected] = useState('');
   const [action, setAction] = useState('');
   const [search, setSearch] = useState('');
   const team = tournament.teams.find(item => item.id === selected);
-  const openings = useMemo(() => tournamentGroupOpenings(tournament), [tournament]);
-  const timedGroups = tournament.singleCourt && !tournament.isImported && !tournament.isPartialArchive &&
+  const admin = access?.admin === true;
+  const canCreate = admin || access?.teamCreate;
+  const canEdit = admin || access?.teamEdit;
+  const openings = useMemo(() => admin ? tournamentGroupOpenings(tournament) : [], [admin, tournament]);
+  const timedGroups = admin && tournament.singleCourt && !tournament.isImported && !tournament.isPartialArchive &&
     ['upcoming', 'live'].includes(tournament.status) && tournament.groups.some(group => group.phase === 0 && group.timeWindow);
   const select = id => { setSelected(id); setAction(''); };
   const links = new Map(tournament.teams.map(item => [item.id, tournamentTeamLinks(tournament, item.id)]));
+  const canDelete = item => admin || (access?.teamDelete && !item.players?.length &&
+    !links.get(item.id).assigned && !links.get(item.id).blocked);
+  const canChange = team && !links.get(team.id).blocked &&
+    ((action === 'replace' && admin && links.get(team.id).assigned) || (action === 'remove' && canDelete(team)));
   const candidates = tournament.teams.filter(item => !links.get(item.id).assigned && !links.get(item.id).blocked);
   const visible = tournament.teams.filter(item => item.name.toLocaleLowerCase('pl').includes(search.toLocaleLowerCase('pl').trim()));
   const afterSave = next => {
@@ -162,7 +176,7 @@ export default function Teams({ tournament, submit, busy }) {
   return <div className="ta-teams">
     <div className="ta-heading">
       <h3>Drużyny <span>({tournament.teams.length})</span></h3>
-      <button type="button" className="ta-secondary" onClick={() => { select(''); setSearch(''); }}><Plus size={15} />Dodaj drużynę</button>
+      {canCreate && <button type="button" className="ta-secondary" onClick={() => { select(''); setSearch(''); }}><Plus size={15} />Dodaj drużynę</button>}
     </div>
     {tournament.teams.length > 6 && <input type="search" aria-label="Szukaj drużyny" placeholder="Szukaj drużyny…"
       value={search} onChange={event => { setSearch(event.target.value); setAction(''); }} />}
@@ -174,21 +188,21 @@ export default function Teams({ tournament, submit, busy }) {
           <strong>{item.name}</strong>
           <small>{groups.map(group => group.name).join(', ') || 'Bez grupy'} · Kadra: {item.players?.length || 0}</small>
         </button>
-        {assigned && !blocked && <button type="button" className="ta-link" aria-label={'Zastąp drużynę ' + item.name}
+        {admin && assigned && !blocked && <button type="button" className="ta-link" aria-label={'Zastąp drużynę ' + item.name}
           onClick={() => chooseAction('replace')}><ArrowRightLeft size={15} />Zastąp</button>}
-        <button type="button" className="ta-icon" aria-label={'Usuń drużynę ' + item.name} title={blocked || 'Usuń drużynę'}
-          disabled={!!blocked} onClick={() => chooseAction('remove')}><Trash2 size={16} /></button>
+        {canDelete(item) && <button type="button" className="ta-icon" aria-label={'Usuń drużynę ' + item.name} title={blocked || 'Usuń drużynę'}
+          disabled={!!blocked} onClick={() => chooseAction('remove')}><Trash2 size={16} /></button>}
       </li>;
     })}</ul>
     {!visible.length && search && <p className="ta-note">Nie znaleziono drużyny.</p>}
-    {team && links.get(team.id).blocked && <p className="ta-note">{links.get(team.id).blocked} Możesz edytować jej dane i kadrę.</p>}
-    {team && action ? <TeamChange key={team.id + action} tournament={tournament} team={team} links={links.get(team.id)}
+    {admin && team && links.get(team.id).blocked && <p className="ta-note">{links.get(team.id).blocked} Możesz edytować jej dane i kadrę.</p>}
+    {canChange ? <TeamChange key={team.id + action} tournament={tournament} team={team} links={links.get(team.id)} admin={admin}
       candidates={candidates} replacing={action === 'replace'} submit={submit} busy={busy}
       onClose={next => { if (next !== undefined) setSearch(''); select(next ?? selected); }} /> : <>
-      <TeamForm key={'team-' + selected} team={team} submit={submit} onSaved={afterSave} busy={busy} />
+      {(team ? canEdit : canCreate) && <TeamForm key={'team-' + selected} team={team} submit={submit} onSaved={afterSave} busy={busy} />}
       {timedGroups && (!team || candidates.includes(team)) && <GroupEntry key={'join-' + selected} tournament={tournament}
         openings={openings} team={team} submit={submit} busy={busy} />}
-      {team && <Roster key={team.id} tournament={tournament} team={team} submit={submit} busy={busy} />}
+      {team && <Roster key={team.id} tournament={tournament} team={team} submit={submit} busy={busy} access={access} />}
     </>}
   </div>;
 }

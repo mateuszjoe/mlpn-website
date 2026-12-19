@@ -89,7 +89,7 @@ function MatchEvents({ teams, events, change, setError }) {
   </div>;
 }
 
-export default function TournamentMatchEditor({ tournament, match, onSave, saving = false }) {
+export default function TournamentMatchEditor({ tournament, match, onSave, saving = false, access }) {
   const [form, setForm] = useState(() => formFrom(match));
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
@@ -102,6 +102,11 @@ export default function TournamentMatchEditor({ tournament, match, onSave, savin
   useEffect(() => {
     if (pending || error) feedback.current?.scrollIntoView?.({ block: 'nearest' });
   }, [pending, error]);
+  const canEdit = access === undefined || access?.admin || access?.edit;
+  if (!canEdit && !access?.enter) return null;
+  if (!canEdit && match.status === 'finished') {
+    return <p className="ta-note" role="status">Mecz zakończony. Korekta wymaga uprawnienia do edycji wyników.</p>;
+  }
   if (teams.length !== 2) return <p role="status">Oczekiwanie na poprzedni etap</p>;
 
   const dismiss = () => { setPending(null); setError(''); };
@@ -152,6 +157,10 @@ export default function TournamentMatchEditor({ tournament, match, onSave, savin
       const next = updateTournamentMatch(tournament, match.id, patch);
       const affected = tournament.matches.filter(previous => previous.id !== match.id && previous.status !== 'scheduled' &&
         next.matches.find(item => item.id === previous.id)?.status === 'scheduled');
+      if (!canEdit && affected.some(previous => previous.status === 'finished')) {
+        setError('Ta zmiana usunęłaby wynik zakończonego meczu. Poproś o pomoc osobę z uprawnieniami do edycji wyników.');
+        return false;
+      }
       if (warning || affected.length) {
         setPending({ patch, count: affected.length, warning, confirmText });
         return false;

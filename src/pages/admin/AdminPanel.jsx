@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "../../contexts/AuthContext";
 import { ADMIN_SECTION_PERMISSIONS } from "../../lib/adminPermissions";
+import { TOURNAMENT_PERMISSIONS } from "../../lib/tournamentPermissions";
 import AdminLogin from "./AdminLogin";
 import AdminDashboard from "./AdminDashboard";
 import AdminSeasons from "./AdminSeasons";
@@ -71,9 +72,10 @@ export default function AdminPanel({ darkMode, goHome, activeSection = "dashboar
   const setAdminSection = setActiveSection || setFallbackSection;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const canOpenTournaments = hasAdminAccess && (isAdmin || canAny(TOURNAMENT_PERMISSIONS));
   const adminMenu = ADMIN_MENU_ITEMS.filter((item) => {
     if (item.id === "dashboard") return true;
-    if (item.id === "tournaments") return isAdmin;
+    if (item.id === "tournaments") return canOpenTournaments;
     return isAdmin || canAny(ADMIN_SECTION_PERMISSIONS[item.id] || []);
   });
 
@@ -156,7 +158,7 @@ export default function AdminPanel({ darkMode, goHome, activeSection = "dashboar
       case "active-match":
         return <AdminActiveMatch darkMode={darkMode} />;
       case "tournaments":
-        return isAdmin ? (
+        return canOpenTournaments ? (
           <React.Suspense fallback={<p role="status">Wczytywanie turniejów…</p>}>
             <TournamentLiveCenter adminPanel darkMode={darkMode} />
           </React.Suspense>

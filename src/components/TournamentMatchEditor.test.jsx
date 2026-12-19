@@ -24,13 +24,26 @@ function completedTournament() {
 }
 beforeEach(() => { global.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
-const render = async (tournament, matchId, onSave) => act(async () => root.render(<TournamentMatchEditor tournament={tournament} match={resolveTournamentMatches(tournament).find(match => match.id === matchId)} onSave={onSave} />));
+const render = async (tournament, matchId, onSave, access) => act(async () => root.render(<TournamentMatchEditor tournament={tournament} match={resolveTournamentMatches(tournament).find(match => match.id === matchId)} onSave={onSave} access={access} />));
 const change = async (element, value) => act(async () => Simulate.change(element, { target: { value } }));
 const click = async element => act(async () => Simulate.click(element, { button: 0 }));
 const submit = async () => act(async () => Simulate.submit(host.querySelector('form')));
 const button = text => [...host.querySelectorAll('button')].find(element => element.textContent.trim() === text);
 const scores = () => host.querySelectorAll('.tc-editor-score input');
 const confirmLabel = 'Zmień wynik i wyczyść kolejne mecze';
+
+test('entry staff cannot clear a completed final even when the semifinal is still marked live', async () => {
+  const tournament = completedTournament();
+  const semifinal = tournament.matches.find(match => match.stage === 'semifinal');
+  semifinal.status = 'live';
+  const onSave = jest.fn();
+  await render(tournament, semifinal.id, onSave, { enter: true });
+  await change(scores()[1], '2');
+  await click(button('Zakończ mecz'));
+  expect(host.textContent).toContain('usunęłaby wynik zakończonego meczu');
+  expect(button(confirmLabel)).toBeUndefined();
+  expect(onSave).not.toHaveBeenCalled();
+});
 
 test('changing a semifinal winner requires confirmation before a completed final can be cleared', async () => {
   const tournament = completedTournament();

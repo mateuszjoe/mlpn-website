@@ -17,14 +17,14 @@ function prepared() {
   return setTournamentGroups(tournament, [{ name: 'Grupa A', teamIds: tournament.teams.slice(0, 2).map(team => team.id), advancing: 1 }, { name: 'Grupa B', teamIds: tournament.teams.slice(2).map(team => team.id), advancing: 1 }]);
 }
 const scheduled = () => generateTournamentSchedule(prepared(), { startTime: '2026-12-20T09:00:00+01:00', durationMinutes: 10, breakMinutes: 2, courts: ['Boisko 1'] });
-function Harness({ initial = create(), save = async () => {} }) {
+function Harness({ initial = create(), save = async () => {}, access }) {
   const [tournament, setTournament] = useState(initial); const [revision, setRevision] = useState(0);
   latest = tournament;
-  return <TournamentAdmin tournament={tournament} revision={revision} onSave={async next => { await save(next); setTournament(next); setRevision(value => value + 1); }} />;
+  return <TournamentAdmin tournament={tournament} revision={revision} access={access} onSave={async next => { await save(next); setTournament(next); setRevision(value => value + 1); }} />;
 }
 beforeEach(() => { global.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
-const render = async (initial, save) => act(async () => root.render(<Harness initial={initial} save={save} />));
+const render = async (initial, save, access) => act(async () => root.render(<Harness initial={initial} save={save} access={access} />));
 const click = async element => act(async () => Simulate.click(element, { button: 0 }));
 const change = async (element, value) => act(async () => Simulate.change(element, { target: { value } }));
 const check = async (element, checked) => act(async () => Simulate.change(element, { target: { checked } }));
@@ -347,4 +347,91 @@ test('a Halinów scorekeeper can move to the next listed game without empty even
   await click(host.querySelector('.ta-next-game'));
   expect(field('Mecz').value).toBe('A-2');
   expect(latest.matches[0].homeScore).toBe(2);
+});
+
+test('entry staff can start, score, finish and move on, but only an editor can correct the final score', async () => {
+  const save = jest.fn();
+  await render(halinowCup2026, save, { enter: true });
+  expect(host.querySelector('.ta-tabs').textContent).toBe('Mecze');
+  expect(host.querySelector('.ta-timing')).toBeNull();
+  await click(button('Rozpocznij mecz'));
+  await click(host.querySelector('[aria-label^="Dodaj gola"]'));
+  expect(latest.matches[0]).toMatchObject({ status: 'live', homeScore: 1 });
+  expect(host.textContent).toContain('Zapisano mecz.');
+  await change(field('Gole: Zefir Rżyska'), '1');
+  expect(host.textContent).not.toContain('Zapisano mecz.');
+  await click(button('Zakończ mecz'));
+  expect(latest.matches[0]).toMatchObject({ status: 'finished', homeScore: 1, awayScore: 1 });
+  expect(host.querySelector('.tc-editor')).toBeNull();
+  expect(host.textContent).toContain('Korekta wymaga');
+  await click(host.querySelector('.ta-next-game'));
+  expect(field('Mecz').value).toBe('A-2');
+  expect(host.textContent).not.toContain('Zapisano mecz.');
+  await change(field('Mecz'), 'A-1');
+  expect(host.querySelector('.tc-editor')).toBeNull();
+  await render(latest, save, { edit: true });
+  await change(field('Gole: Zefir Rżyska'), '2');
+  await submit(host.querySelector('.tc-editor'));
+  expect(latest.matches[0].awayScore).toBe(2);
+  expect(save).toHaveBeenCalledTimes(4);
+});
+
+test('a draft scorer does not leave a previous save acknowledgement on screen', async () => {
+  await render(scheduled(), undefined, { enter: true });
+  await click(button('Rozpocznij mecz'));
+  await click(host.querySelector('[aria-label^="Dodaj gola"]'));
+  expect(host.textContent).toContain('Zapisano mecz.');
+  await click(button('Dodaj zdarzenie'));
+  expect(host.textContent).not.toContain('Zapisano mecz.');
+  expect(latest.matches[0].events).toHaveLength(0);
+  await submit(host.querySelector('.tc-editor'));
+  expect(latest.matches[0].events).toHaveLength(1);
+});
+
+test('a schedule-only account has timing but no results, structure, awards or regeneration controls', async () => {
+  await render(scheduled(), undefined, { schedule: true });
+  expect(host.querySelector('.ta-tabs').textContent).toBe('Mecze');
+  expect(host.querySelector('.ta-timing')).toBeTruthy();
+  expect(host.querySelector('.tc-editor,.ta-generators')).toBeNull();
+  await change(field('Boisko'), 'Hala 2');
+  await submit(host.querySelector('.ta-timing form'));
+  expect(latest.matches[0]).toMatchObject({ court: 'Hala 2', homeScore: null });
+});
+
+test('only admin can restructure groups, generate games or award prizes', async () => {
+  const tournament = scheduled();
+  await render(tournament, undefined, { settings: true, schedule: true, edit: true });
+  expect(button('Ustawienia')).toBeTruthy();
+  expect(button('Wyróżnienia')).toBeUndefined();
+  await click(button('Grupy'));
+  expect(host.querySelector('.ta-group-editor')).toBeNull();
+  expect(host.querySelector('.ta-group-readonly')).toBeTruthy();
+  await click(button('Mecze'));
+  expect(host.querySelector('.ta-generators')).toBeNull();
+  await render(tournament, undefined, { admin: true });
+  expect(host.querySelector('.ta-generators')).toBeTruthy();
+  expect(button('Wyróżnienia')).toBeTruthy();
+});
+
+test('pending group ties are signalled to entry staff and can be resolved by results editors', async () => {
+  let tournament = generateTournamentBracket(scheduled(), { qualifiers: 4 });
+  tournament = updateTournamentMatch(tournament, tournament.matches[0].id, { status: 'finished', homeScore: 0, awayScore: 0 });
+  await render(tournament, undefined, { enter: true });
+  expect(host.textContent).toContain('Poproś administratora o rozstrzygnięcie remisu');
+  expect(host.querySelector('.ta-tie')).toBeNull();
+  await render(tournament, undefined, { edit: true });
+  await click(button('Mecze'));
+  await change(field('Uzasadnienie rozstrzygnięcia'), 'Losowanie');
+  await submit(host.querySelector('.ta-tie'));
+  expect(latest.groups[0].tieDecisions[0].reason).toBe('Losowanie');
+});
+
+test('no inherited permissions hides all actions, even if a different tab was active before', async () => {
+  const tournament = scheduled();
+  await render(tournament, undefined, { settings: true });
+  expect(field('Nazwa turnieju')).toBeTruthy();
+  expect(field('Status turnieju').disabled).toBe(true);
+  await render(tournament, undefined, {});
+  expect(host.querySelector('form,button')).toBeNull();
+  expect(host.textContent).toContain('Brak uprawnień');
 });

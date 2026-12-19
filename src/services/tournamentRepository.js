@@ -20,7 +20,7 @@ function repositoryError(error, operation) {
   if (operation === 'save' && String(error?.code) === '22023') {
     const message = typeof error.message === 'string' ? error.message.trim() : '';
     const isValidationMessage = message.length <= 240 && !/[\r\n]/.test(message) &&
-      /^(Nieprawidłow|Przekroczono |Zbyt wielu |Powtórzon|Wynik musi |Brak drużyn |Nadchodzący mecz |Uczestnicy meczu |Karne są |Remis w fazie |Liczba goli |Awans wskazuje |Drabinka zawiera )/.test(message);
+      /^(Brak zmian do zapisania\.$|Na boisku trwa już inny mecz\.$|Nieprawidłow|Przekroczono |Zbyt wielu |Powtórzon|Wynik musi |Brak drużyn |Nadchodzący mecz |Uczestnicy meczu |Karne są |Remis w fazie |Liczba goli |Awans wskazuje |Drabinka zawiera )/.test(message);
     return new TournamentRepositoryError(isValidationMessage ? message : 'Sprawdź dane turnieju i popraw wskazane pola.', 'INVALID_DOCUMENT');
   }
   return new TournamentRepositoryError(operation === 'load' ? READ_ERROR : SAVE_ERROR, operation === 'load' ? 'LOAD_FAILED' : 'SAVE_UNCONFIRMED');

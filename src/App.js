@@ -4783,8 +4783,12 @@ export default function App() {
     source: "initial",
   }));
   const [initialSplashDone, setInitialSplashDone] = useState(false);
-  // A league outage must not block the tournament schedule or independent pages.
+  // The desk loads its own documents. Keep both staff entry points mounted
+  // while league data loads or fails, including any unsaved match edits.
+  const tournamentDesk = activeContext === "admin" && activeSection === "tournaments";
+  const adminEntry = activeContext === "admin" && activeSection === "dashboard";
   const independentPage = !selectedTeam && !selectedPlayerId && !selectedMatchId && !selectedSponsorId && (
+    adminEntry || tournamentDesk ||
     isTournamentPage(activeContext) || activeContext === "info" ||
     (activeContext === "games" && !IS_SIMULATION && !isReviewPreview) ||
     (activeContext === "home" && isBookSection(activeSection))
@@ -6009,7 +6013,7 @@ export default function App() {
   const mobileViewMotionKey = [
     activeContext,
     activeSection,
-    currentSeason || "no-season",
+    tournamentDesk ? "tournament" : currentSeason || "no-season",
     selectedTeam || "no-team",
     selectedPlayerId || "no-player",
     selectedSponsorId || "no-sponsor",

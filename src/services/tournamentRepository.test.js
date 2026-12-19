@@ -81,6 +81,8 @@ describe('tournament repository', () => {
   test('shows trusted validation guidance instead of suggesting an uncertain save', async () => {
     supabase.rpc.mockReturnValue(chain({ data: null, error: { code: '22023', message: 'Liczba goli lub asyst w protokole przekracza wynik.', details: 'private trigger context' } }));
     await expect(saveTournamentDocument(documentFor(), 0)).rejects.toMatchObject({ code: 'INVALID_DOCUMENT', message: 'Liczba goli lub asyst w protokole przekracza wynik.' });
+    supabase.rpc.mockReturnValue(chain({ data: null, error: { code: '22023', message: 'Brak zmian do zapisania.' } }));
+    await expect(saveTournamentDocument(documentFor(), 1)).rejects.toMatchObject({ code: 'INVALID_DOCUMENT', message: 'Brak zmian do zapisania.' });
     supabase.rpc.mockReturnValue(chain({ data: null, error: { code: '22023', message: 'cannot extract elements from an object: private SQL internals' } }));
     await expect(saveTournamentDocument(documentFor(), 0)).rejects.toMatchObject({ code: 'INVALID_DOCUMENT', message: 'Sprawdź dane turnieju i popraw wskazane pola.' });
   });

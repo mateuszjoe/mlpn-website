@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { chooseFeaturedTournament } from '../lib/tournamentEntry';
+import { canManageTournament } from '../lib/tournamentPermissions';
 import { withAppBasePath } from '../lib/appPaths';
 import TournamentAdmin from './TournamentAdmin';
 
-export default function TournamentAdminPanel({ catalog, darkMode, storageReady, loadError, onSave, onReload }) {
+export default function TournamentAdminPanel({ catalog, darkMode, storageReady, loadError, onSave, onReload, access }) {
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);
   const [generation, setGeneration] = useState(0);
-  const entries = catalog.filter(item => !item.isDemo && !item.isTest && !item.isLocalCopy);
+  const entries = catalog.filter(item => !item.isDemo && !item.isTest && !item.isLocalCopy &&
+    (access === undefined || canManageTournament(item, access)));
   const tournament = entries.find(item => item.slug === selected) || chooseFeaturedTournament(entries) || entries[0];
   const reload = async () => {
     if (busy || (storageReady && !window.confirm('Wczytać aktualne dane z serwera? Niezapisane zmiany w formularzu zostaną utracone.'))) return;
@@ -52,8 +54,8 @@ export default function TournamentAdminPanel({ catalog, darkMode, storageReady, 
       Drużyny ({tournament.teams.length}) · Zakończone mecze ({completed}/{tournament.matches.length})
       {live > 0 && <strong> · Na żywo ({live})</strong>}
     </div>
-    {!completed && !live && tournament.singleCourt && !tournament.matchMinutes &&
+    {(access === undefined || access?.admin || access?.settings) && !completed && !live && tournament.singleCourt && !tournament.matchMinutes &&
       <p className="ta-console-warn">Przed pierwszym gwizdkiem sprawdź czas gry, punktację i zasady rozstrzygania remisów w zakładce „Ustawienia”.</p>}
-    <TournamentAdmin key={tournament.slug + ':' + generation} tournament={tournament} startInMatches saving={busy} onSave={save} />
+    <TournamentAdmin key={tournament.slug + ':' + generation} tournament={tournament} startInMatches saving={busy} onSave={save} access={access} />
   </section>;
 }

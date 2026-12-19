@@ -28,7 +28,12 @@ test('a direct tournament link survives sign-in and checks staff privileges befo
     await render({ user, isAdmin: true, hasAdminAccess: true });
     expect(redirect).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Prowadzenie turnieju');
-    await render({ user, hasAdminAccess: true, canAny: () => true });
+    for (const grant of ['results.enter', 'results.edit', 'rosters.edit', 'schedule.edit', 'players.create']) {
+      await render({ user, hasAdminAccess: true, canAny: keys => keys.includes(grant) });
+      expect(host.textContent).toContain('Prowadzenie turnieju');
+      expect(redirect).not.toHaveBeenCalled();
+    }
+    await render({ user, hasAdminAccess: true, canAny: keys => keys.includes('news.edit') });
     expect(redirect).toHaveBeenCalledWith('dashboard');
     expect(host.textContent).not.toContain('Prowadzenie turnieju');
     expect(host.textContent).not.toContain('Turnieje');
