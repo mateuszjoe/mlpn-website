@@ -131,3 +131,169 @@ test('adding protocol events invalidates pending confirmation so the saved patch
   await click(button(confirmLabel));
   expect(onSave.mock.calls[0][1].events).toHaveLength(1);
 });
+
+const lastPatch = onSave => onSave.mock.calls[onSave.mock.calls.length - 1][1];
+const liveFinal = () => {
+  const completed = completedTournament();
+  const id = completed.matches.find(match => match.stage === 'final').id;
+  const tournament = updateTournamentMatch(completed, id, { status: 'live', homeScore: 1, awayScore: 1 });
+  const match = resolveTournamentMatches(tournament).find(item => item.id === id);
+  const teams = [match.homeTeamId, match.awayTeamId].map(teamId => tournament.teams.find(team => team.id === teamId));
+  return { tournament, match, teams };
+};
+const side = index => host.querySelectorAll('.tme-side')[index];
+const attempt = async (index, scored) => {
+  const select = side(index).querySelector('select');
+  await change(select, select.options[1].value);
+  await click(side(index).querySelectorAll('button')[scored ? 0 : 1]);
+};
+
+test('one tap starts at 0:0, goal controls save immediately and a group draw can finish', async () => {
+  const tournament = scheduledTournament();
+  const match = tournament.matches[0];
+  const onSave = jest.fn();
+  await render(tournament, match.id, onSave);
+  await click(button('Rozpocznij mecz'));
+  expect(lastPatch(onSave)).toMatchObject({ status: 'live', homeScore: 0, awayScore: 0 });
+  const steps = () => host.querySelectorAll('.tme-steps button');
+  expect(steps()[0].disabled).toBe(true);
+  await click(steps()[1]);
+  expect(lastPatch(onSave)).toMatchObject({ status: 'live', homeScore: 1, awayScore: 0 });
+  await click(steps()[0]);
+  expect(lastPatch(onSave)).toMatchObject({ status: 'live', homeScore: 0, awayScore: 0 });
+  expect(button('Rzuty karne')).toBeUndefined();
+  await click(button('Zakończ mecz'));
+  expect(lastPatch(onSave)).toMatchObject({ status: 'finished', homeScore: 0, awayScore: 0 });
+  expect(onSave).toHaveBeenCalledTimes(4);
+});
+
+test('each shot and undo is saved live, separately from the protocol, then penalties decide the final', async () => {
+  const { tournament, match, teams } = liveFinal();
+  const onSave = jest.fn();
+  await render(tournament, match.id, onSave);
+  await click(button('Dodaj zdarzenie'));
+  await click(button('Rzuty karne'));
+  expect(side(0).querySelector('button').disabled).toBe(true);
+  expect(side(0).textContent).toContain(teams[0].name);
+  expect(side(1).textContent).toContain(teams[1].name);
+  await attempt(0, true);
+  const first = { teamId: teams[0].id, playerId: teams[0].players[0].id, scored: true };
+  expect(lastPatch(onSave)).toMatchObject({ status: 'live', shootout: [first], homePenalties: null, awayPenalties: null });
+  expect(lastPatch(onSave).events).toHaveLength(1);
+  await attempt(1, true);
+  expect(button('Zakończ karne i mecz').disabled).toBe(true);
+  await click(button('Cofnij ostatnią próbę'));
+  expect(lastPatch(onSave).shootout).toEqual([first]);
+  await attempt(1, false);
+  const shots = [first, { teamId: teams[1].id, playerId: teams[1].players[0].id, scored: false }];
+  expect(lastPatch(onSave)).toMatchObject({ status: 'live', shootout: shots, homePenalties: null, awayPenalties: null });
+  await click(button('Zakończ karne i mecz'));
+  expect(onSave).toHaveBeenCalledTimes(5);
+  expect(lastPatch(onSave)).toMatchObject({
+    status: 'finished', homeScore: 1, awayScore: 1, homePenalties: 1, awayPenalties: 0, shootout: shots,
+  });
+  expect(lastPatch(onSave).events).toEqual(onSave.mock.calls[0][1].events);
+});
+
+test('a failed attempt can be retried without a phantom goal or duplicate', async () => {
+  const { tournament, match } = liveFinal();
+  const onSave = jest.fn().mockRejectedValueOnce(new Error('Brak połączenia')).mockResolvedValueOnce(undefined);
+  await render(tournament, match.id, onSave);
+  await click(button('Rzuty karne'));
+  await attempt(1, true);
+  expect(host.querySelector('.tc-error').textContent).toBe('Brak połączenia');
+  expect(side(1).querySelectorAll('li')).toHaveLength(0);
+  await click(side(1).querySelector('button'));
+  expect(lastPatch(onSave).shootout).toHaveLength(1);
+  expect(side(1).querySelectorAll('li')).toHaveLength(1);
+  expect(host.querySelector('.tc-error')).toBeNull();
+});
+
+test('opening a match with saved shots resumes the series and confirms a full reset', async () => {
+  const { tournament, match, teams } = liveFinal();
+  const shootout = teams.map((team, index) => ({ teamId: team.id, playerId: team.players[0].id, scored: index === 0 }));
+  const resumed = updateTournamentMatch(tournament, match.id, { shootout });
+  const onSave = jest.fn();
+  await render(resumed, match.id, onSave);
+  expect(side(0).querySelector('li').textContent).toContain(teams[0].players[0].name);
+  expect(side(1).querySelector('li').textContent).toContain(teams[1].players[0].name);
+  await attempt(0, false);
+  expect(lastPatch(onSave).shootout).toEqual([...shootout, { ...shootout[0], scored: false }]);
+  await click(button('Wyczyść serię'));
+  expect(onSave).toHaveBeenCalledTimes(1);
+  await click(button('Anuluj'));
+  expect(side(0).querySelectorAll('li')).toHaveLength(2);
+  await click(button('Wyczyść serię'));
+  await click(button('Potwierdź zmianę'));
+  expect(lastPatch(onSave)).toMatchObject({
+    status: 'live', homeScore: 1, awayScore: 1, shootout: [], homePenalties: null, awayPenalties: null,
+  });
+});
+
+test('a missing squad prevents detailed shots but allows manual totals', async () => {
+  const { tournament, match, teams } = liveFinal();
+  const noPlayers = { ...tournament, teams: tournament.teams.map(team => team.id === teams[0].id ? { ...team, players: [] } : team) };
+  const onSave = jest.fn();
+  await render(noPlayers, match.id, onSave);
+  await click(button('Rzuty karne'));
+  expect(host.querySelector('.tme-shootout').textContent).toContain('Drużyny');
+  expect(host.querySelector('.tme-side select')).toBeNull();
+  const inputs = host.querySelectorAll('.tc-editor-penalties input');
+  await change(inputs[0], '4');
+  await change(inputs[1], '5');
+  await click(button('Zakończ karne i mecz'));
+  expect(lastPatch(onSave)).toMatchObject({ status: 'finished', homePenalties: 4, awayPenalties: 5, shootout: [] });
+});
+
+test('correcting the last shot of a finished semifinal confirms the final reset before reopening live', async () => {
+  const completed = completedTournament();
+  const match = resolveTournamentMatches(completed).find(item => item.stage === 'semifinal');
+  const shootout = [match.homeTeamId, match.awayTeamId].map((teamId, index) => ({
+    teamId, playerId: completed.teams.find(team => team.id === teamId).players[0].id, scored: index === 0,
+  }));
+  const tournament = updateTournamentMatch(completed, match.id, {
+    homeScore: 1, awayScore: 1, homePenalties: 1, awayPenalties: 0, shootout,
+  });
+  const onSave = jest.fn();
+  await render(tournament, match.id, onSave);
+  expect(host.querySelector('.tme-last').textContent).toContain('pudło');
+  await click(button('Cofnij ostatnią próbę'));
+  expect(onSave).not.toHaveBeenCalled();
+  expect(host.querySelector('[role=alert]').textContent).toContain('wznowi zakończony mecz');
+  await click(button(confirmLabel));
+  expect(lastPatch(onSave)).toMatchObject({ status: 'live', shootout: [shootout[0]], homePenalties: null, awayPenalties: null });
+  const reopened = updateTournamentMatch(tournament, match.id, lastPatch(onSave));
+  expect(reopened.matches.find(item => item.stage === 'final').status).toBe('scheduled');
+  await render(reopened, match.id, onSave);
+  await attempt(1, true);
+  expect(lastPatch(onSave).shootout).toEqual([shootout[0], { ...shootout[1], scored: true }]);
+  expect(button('Zakończ karne i mecz').disabled).toBe(true);
+});
+
+test('walkover offers the winning side 3:0, supports custom scores and requires confirmation to erase data', async () => {
+  const { tournament, match, teams } = liveFinal();
+  const onSave = jest.fn();
+  await render(tournament, match.id, onSave);
+  await click(button('Dodaj zdarzenie'));
+  await click(button('Rzuty karne'));
+  await attempt(0, true);
+  await click(button('Walkower'));
+  await click(button(teams[1].name));
+  const inputs = host.querySelectorAll('.tme-walkover input');
+  expect([...inputs].map(input => input.value)).toEqual(['0', '3']);
+  await click(button('Zapisz walkower'));
+  expect(onSave).toHaveBeenCalledTimes(1);
+  expect(button('Potwierdź walkower')).toBeDefined();
+  await change(inputs[1], '5');
+  expect(button('Potwierdź walkower')).toBeUndefined();
+  await click(button('Zapisz walkower'));
+  await click(button('Potwierdź walkower'));
+  expect(lastPatch(onSave)).toMatchObject({
+    status: 'finished', walkoverWinnerId: teams[1].id, homeScore: 0, awayScore: 5,
+    homePenalties: null, awayPenalties: null, shootout: [], events: [],
+  });
+  await click(button('Anuluj walkower'));
+  expect(onSave).toHaveBeenCalledTimes(2);
+  await click(button('Potwierdź anulowanie'));
+  expect(lastPatch(onSave)).toMatchObject({ status: 'scheduled', walkoverWinnerId: null, homeScore: null, awayScore: null });
+});

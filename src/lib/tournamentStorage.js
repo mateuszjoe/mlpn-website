@@ -56,7 +56,9 @@ export function loadTournamentDraft(tournament) {
     const groupIds = new Set(tournament.matches.filter(match => match.stage === 'group').map(match => match.id));
     const replay = match => {
       const { status, homeScore, awayScore, homePenalties, awayPenalties, events, kickoff, court } = match;
-      restored = updateTournamentMatch(restored, match.id, { status, homeScore, awayScore, homePenalties, awayPenalties, events, kickoff, court });
+      restored = updateTournamentMatch(restored, match.id, { status, homeScore, awayScore, homePenalties, awayPenalties, events, kickoff, court,
+        ...("shootout" in match && { shootout: match.shootout }),
+        ...("walkoverWinnerId" in match && { walkoverWinnerId: match.walkoverWinnerId }) });
     };
     ordered.filter(match => groupIds.has(match.id)).forEach(replay);
     for (const { groupId, teamIds, reason } of saved.tieDecisions ?? []) {
@@ -75,8 +77,8 @@ export function saveTournamentDraft(tournament) {
   try {
     localStorage.setItem(keyFor(tournament), JSON.stringify({ version: VERSION, tournamentId: tournament.id, isLocalCopy: !!tournament.isLocalCopy,
       tieDecisions: tournament.groups.flatMap(group => (group.tieDecisions || []).map(({ teamIds, reason }) => ({ groupId: group.id, teamIds, reason }))),
-      matches: tournament.matches.map(({ id, status, homeScore, awayScore, homePenalties, awayPenalties, events, kickoff, court }) =>
-        ({ id, status, homeScore, awayScore, homePenalties, awayPenalties, events, kickoff, court })) }));
+      matches: tournament.matches.map(({ id, status, homeScore, awayScore, homePenalties, awayPenalties, events, kickoff, court, shootout, walkoverWinnerId }) =>
+        ({ id, status, homeScore, awayScore, homePenalties, awayPenalties, events, kickoff, court, shootout, walkoverWinnerId })) }));
     return true;
   } catch { return false; }
 }

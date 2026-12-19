@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import { withAppBasePath } from '../lib/appPaths';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight, Clock3, Flag, MapPin, Radio, Search, Shield, Star, Target, Trophy, Users, X } from 'lucide-react';
 import { tournamentCatalog } from '../data/tournamentDemo';
-import { getGroupStandings, resolveGroupSource, resolveTournamentMatches, getTournamentStats, getMatchWinner } from '../lib/tournamentEngine';
+import { getGroupStandings, resolveGroupSource, resolveTournamentMatches, getTournamentStats, getMatchWinner, getShootoutScore } from '../lib/tournamentEngine';
 import { byKickoff, tournamentPreviewMatches } from '../lib/tournamentSchedule';
 import TournamentAdmin from '../components/TournamentAdmin';
 import { createManagedTournament } from '../lib/tournamentManagement';
@@ -91,7 +91,27 @@ function TeamName({ tournament, teamId, source, small = false }) {
 
 function MatchScore({ match }) {
   const hasScore = match.homeScore !== null && match.homeScore !== undefined && match.awayScore !== null && match.awayScore !== undefined;
-  return <span className="tc-score"><strong>{hasScore ? `${match.homeScore} : ${match.awayScore}` : '— : —'}</strong>{match.homePenalties != null && match.awayPenalties != null && <small>k. {match.homePenalties} : {match.awayPenalties}</small>}</span>;
+  const hasPenalties = !!match.shootout?.length || (match.homePenalties != null && match.awayPenalties != null);
+  const totals = getShootoutScore(match);
+  return <span className="tc-score">
+    <strong>{hasScore ? `${match.homeScore} : ${match.awayScore}` : '— : —'}</strong>
+    {hasPenalties && <small>k. {totals.home} : {totals.away}</small>}
+  </span>;
+}
+
+function ShootoutLog({ match, tournament }) {
+  return <details className="tc-match-events tc-shootout">
+    <summary>Rzuty karne <span>{match.status === 'live' ? 'W trakcie' : 'Zakończone'}</span></summary>
+    <ul>{match.shootout.map((kick, index) => {
+      const team = teamFor(tournament, kick.teamId);
+      const player = team?.players?.find(item => item.id === kick.playerId);
+      return <li key={index}>
+        <b>{index + 1}.</b>
+        <span><b><PlayerLink playerId={kick.playerId}>{player?.name || 'Zawodnik nieustalony'}</PlayerLink></b><small>{team?.name}</small></span>
+        <em>{kick.scored ? 'Gol' : 'Pudło'}</em>
+      </li>;
+    })}</ul>
+  </details>;
 }
 
 function MatchRow({ tournament, match, featured = false }) {
@@ -99,7 +119,7 @@ function MatchRow({ tournament, match, featured = false }) {
   const multiPhase = hasQualifyingGroups(tournament);
   const showKickoff = multiPhase && match.status === 'scheduled' && Number.isFinite(Date.parse(match.kickoff));
   return <article className={`tc-match${match.status === 'live' ? ' is-live' : ''}${featured ? ' is-featured' : ''}${multiPhase ? ' tc-match-draw' : ''}`}>
-    <div className="tc-match-meta"><span className={`tc-match-status is-${match.status}`}>{match.status === 'live' && <Radio size={12} />}{matchStatusLabel(tournament, match.status)}</span><span>{match.stage === 'group' ? matchGroupLabel(tournament, match) : match.stageLabel || STAGES[match.stage]}{!showKickoff && <> · {tournament.isImported && match.kickoff ? dateLabel(match.kickoff) + ' · ' : ''}{timeLabel(match.kickoff)}</>}</span>{match.court && <span>{match.court}</span>}</div>
+    <div className="tc-match-meta"><span className={`tc-match-status is-${match.status}`}>{match.status === 'live' && <Radio size={12} />}{match.walkoverWinnerId ? 'Walkower' : matchStatusLabel(tournament, match.status)}</span><span>{match.stage === 'group' ? matchGroupLabel(tournament, match) : match.stageLabel || STAGES[match.stage]}{!showKickoff && <> · {tournament.isImported && match.kickoff ? dateLabel(match.kickoff) + ' · ' : ''}{timeLabel(match.kickoff)}</>}</span>{match.court && <span>{match.court}</span>}</div>
     <div className="tc-match-scoreline">
       <span className={winner && winner === match.homeTeamId ? 'is-winner' : ''}><TeamName tournament={tournament} teamId={match.homeTeamId} source={match.homeSource} /></span>
       <TournamentLink section={'mecz/' + encodeURIComponent(match.id)} className="tc-score-link" title="Otwórz szczegóły meczu">
@@ -107,6 +127,7 @@ function MatchRow({ tournament, match, featured = false }) {
       </TournamentLink>
       <span className={winner && winner === match.awayTeamId ? 'is-winner' : ''}><TeamName tournament={tournament} teamId={match.awayTeamId} source={match.awaySource} /></span>
     </div>
+    {!!match.shootout?.length && <ShootoutLog match={match} tournament={tournament} />}
     {match.outcomeNote && <p className="tc-match-note">{getMatchWinner(match) ? 'Awans: ' + (teamFor(tournament, getMatchWinner(match))?.name || '—') + ' · brak wyniku karnych' : 'Brak rozstrzygnięcia'}</p>}
     {!!match.events?.length && <details className="tc-match-events"><summary>Protokół meczu <span>{match.events.length} zdarzeń</span></summary><ul>{[...match.events].sort((a, b) => Number(a.minute) - Number(b.minute)).map(event => {
       const team = teamFor(tournament, event.teamId); const player = team?.players?.find(person => person.id === event.playerId);
@@ -397,7 +418,7 @@ function MatchProfile({ tournament, match }) {
     <MatchRow tournament={tournament} match={match} featured />
     <div className="tc-slot-key">{slots.map(slot => <p key={slot.code}><b>{slot.code}</b> – {slot.label}</p>)}</div>
   </>;
-  return <><TournamentLink section="mecze" className="tc-text-button tc-profile-jump"><ArrowLeft size={15} />Wszystkie mecze</TournamentLink><MatchRow tournament={tournament} match={match} featured /><div className="tc-match-profile-teams">{teams.map(team => <section className="tc-profile-roster" key={team.id}><TeamName tournament={tournament} teamId={team.id} /><h3>Zgłoszona kadra</h3>{team.players?.length ? <ul className="tc-roster">{team.players.map(player => <li key={player.id}><span>{player.number || '—'}</span><PlayerLink playerId={player.id}>{player.name}</PlayerLink></li>)}</ul> : <p className="tc-explanation">Brak danych</p>}</section>)}</div>{!match.events?.length && <p className="tc-explanation">{Number.isFinite(match.homeScore) && Number.isFinite(match.awayScore) ? 'Brak protokołu' : 'Brak wyniku i protokołu'}</p>}</>;
+  return <><TournamentLink section="mecze" className="tc-text-button tc-profile-jump"><ArrowLeft size={15} />Wszystkie mecze</TournamentLink><MatchRow tournament={tournament} match={match} featured /><div className="tc-match-profile-teams">{teams.map(team => <section className="tc-profile-roster" key={team.id}><TeamName tournament={tournament} teamId={team.id} /><h3>Zgłoszona kadra</h3>{team.players?.length ? <ul className="tc-roster">{team.players.map(player => <li key={player.id}><span>{player.number || '—'}</span><PlayerLink playerId={player.id}>{player.name}</PlayerLink></li>)}</ul> : <p className="tc-explanation">Brak danych</p>}</section>)}</div>{!match.walkoverWinnerId && !match.shootout?.length && !match.events?.length && <p className="tc-explanation">{Number.isFinite(match.homeScore) && Number.isFinite(match.awayScore) ? 'Brak protokołu' : 'Brak wyniku i protokołu'}</p>}</>;
 }
 function TournamentDetail({ initial, tab, darkMode, onNavigate, basePath, canManage, onSave, storageReady, onReload, externalNavigation }) {
   const [tournament, setTournament] = useState(initial); const [revision, setRevision] = useState(0); const [notice, setNotice] = useState(''); const [saving, setSaving] = useState(false); const [reloadVersion, setReloadVersion] = useState(0);

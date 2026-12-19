@@ -3,14 +3,15 @@ import { ArrowDown, ArrowUp, Check, Plus, Save, Trash2, X } from 'lucide-react';
 import { getGroupTies, resolveGroupSource, updateTournamentMatch, resolveTournamentMatches } from '../lib/tournamentEngine';
 import { byKickoff } from '../lib/tournamentSchedule';
 import {
-  updateTournamentSettings, upsertTournamentTeam, removeTournamentTeam,
-  upsertTournamentPlayer, removeTournamentPlayer, setTournamentGroups,
+  updateTournamentSettings, setTournamentGroups, localTime, timestamp,
   decideGroupTie, generateTournamentSchedule, generateTournamentBracket,
 } from '../lib/tournamentManagement';
+import Teams from './TournamentTeams';
+import Awards from './TournamentAwards';
 import TournamentMatchEditor from './TournamentMatchEditor';
 import './TournamentAdmin.css';
 
-const TABS = [['settings', 'Ustawienia'], ['teams', 'Drużyny'], ['groups', 'Grupy'], ['matches', 'Mecze']];
+const TABS = [['settings', 'Ustawienia'], ['teams', 'Drużyny'], ['groups', 'Grupy'], ['matches', 'Mecze'], ['awards', 'Wyróżnienia']];
 const STAGES = { group: 'Grupy', playoff: 'Baraże', round16: '1/8 finału', quarterfinal: 'Ćwierćfinały', semifinal: 'Półfinały', third: 'O 3. miejsce', final: 'Finał' };
 const CRITERIA = { points: 'Punkty', headToHead: 'Mecze bezpośrednie', goalDifference: 'Bilans bramek', goalsScored: 'Zdobyte bramki' };
 const STATUSES = { upcoming: 'Nadchodzący', live: 'W trakcie', completed: 'Zakończony', archived: 'Archiwalny' };
@@ -28,32 +29,8 @@ function useDraft(defaults) {
   return [draft, change, setDraft];
 }
 
-function localTime(value, timezone = 'Europe/Warsaw') {
-  if (!value || Number.isNaN(new Date(value).getTime())) return '';
-  const parts = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(value));
-  const part = name => parts.find(item => item.type === name)?.value;
-  return part('year') + '-' + part('month') + '-' + part('day') + 'T' + part('hour') + ':' + part('minute');
-}
-
-function timestamp(value, timezone = 'Europe/Warsaw') {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new Error('Podaj datę i godzinę.');
-  const wall = Date.parse(value + ':00Z');
-  let result = wall;
-  for (let iteration = 0; iteration < 3; iteration += 1) {
-    const displayed = Date.parse(localTime(new Date(result).toISOString(), timezone) + ':00Z');
-    result += wall - displayed;
-  }
-  const iso = new Date(result).toISOString();
-  if (localTime(iso, timezone) !== value) throw new Error('Ta godzina nie występuje w wybranej strefie czasowej.');
-  return iso;
-}
-
 function Submit({ children = 'Zapisz', busy = false }) {
   return <button className="ta-primary" type="submit" disabled={busy}><Save size={15} />{busy ? 'Zapisywanie…' : children}</button>;
-}
-
-function ConfirmDelete({ label, onConfirm, onCancel }) {
-  return <span className="ta-confirm"><span>{label}</span><button type="button" className="ta-danger" onClick={onConfirm}>Usuń</button><button type="button" className="ta-secondary" onClick={onCancel}>Anuluj</button></span>;
 }
 
 function Settings({ tournament, submit, busy }) {
@@ -85,28 +62,6 @@ function Settings({ tournament, submit, busy }) {
     <h4>Kolejność w tabeli</h4><ol className="ta-criteria">{form.criteria.map((criterion, index) => <li key={criterion.id}><span>{CRITERIA[criterion.id] || criterion.id}</span>{index > 0 && <span><button type="button" className="ta-icon" disabled={index === 1} aria-label={'Przesuń w górę: ' + CRITERIA[criterion.id]} onClick={() => move(index, -1)}><ArrowUp size={16} /></button><button type="button" className="ta-icon" disabled={index === form.criteria.length - 1} aria-label={'Przesuń w dół: ' + CRITERIA[criterion.id]} onClick={() => move(index, 1)}><ArrowDown size={16} /></button></span>}</li>)}</ol>
     <div className="ta-actions"><Submit busy={busy}>Zapisz ustawienia</Submit></div>
   </form>;
-}
-
-function TeamForm({ team, submit, onSaved, busy }) {
-  const [form, change] = useDraft({ name: team?.name || '', shortName: team?.shortName || '', logo: team?.logo || '' });
-  return <form className="ta-form" onSubmit={event => submit(event, current => upsertTournamentTeam(current, { ...(team ? { id: team.id } : {}), ...form, shortName: form.shortName.trim() || form.name.trim() }), onSaved)}><h3>{team ? 'Edytuj drużynę' : 'Dodaj drużynę'}</h3><div className="ta-grid"><label>Nazwa drużyny<input required value={form.name} maxLength={120} onChange={event => change('name', event.target.value)} /></label><label>Skrót<input value={form.shortName} maxLength={15} onChange={event => change('shortName', event.target.value)} /></label><label className="ta-wide">Logo (adres URL)<input value={form.logo} maxLength={2000} placeholder="https://…" onChange={event => change('logo', event.target.value)} /></label></div><div className="ta-actions"><Submit busy={busy}>{team ? 'Zapisz drużynę' : 'Dodaj drużynę'}</Submit></div></form>;
-}
-
-function Roster({ tournament, team, submit, busy }) {
-  const [editing, setEditing] = useState(''); const [deleting, setDeleting] = useState('');
-  const player = team.players?.find(item => item.id === editing);
-  const [form, change, setForm] = useDraft({ name: player?.name || '', number: player?.number ?? '' });
-  const used = id => tournament.matches.some(match => match.events?.some(event => event.playerId === id));
-  const clear = () => { setEditing(''); setForm({ name: '', number: '' }); };
-  return <section className="ta-roster"><h3>Kadra · {team.name}</h3><form className="ta-form ta-player-form" onSubmit={event => submit(event, current => upsertTournamentPlayer(current, team.id, { ...(player ? { id: player.id } : {}), name: form.name, number: form.number === '' ? null : Number(form.number) }), clear)}><div className="ta-grid"><label>Imię i nazwisko<input value={form.name} maxLength={120} required onChange={event => change('name', event.target.value)} /></label><label>Numer<input type="number" min="0" max="999" value={form.number} onChange={event => change('number', event.target.value)} /></label></div><div className="ta-actions">{player && <button type="button" className="ta-secondary" onClick={clear}>Anuluj edycję</button>}<Submit busy={busy}>{player ? 'Zapisz zawodnika' : 'Dodaj zawodnika'}</Submit></div></form><ul className="ta-person-list">{(team.players || []).map(person => <li key={person.id}><span className="ta-number">{person.number ?? '—'}</span><span className="ta-person-name">{person.name}</span>{deleting === person.id ? <ConfirmDelete label="Usunąć zawodnika?" onCancel={() => setDeleting('')} onConfirm={() => submit(null, current => removeTournamentPlayer(current, team.id, person.id), () => { setDeleting(''); if (editing === person.id) clear(); })} /> : <span className="ta-row-actions"><button type="button" className="ta-link" onClick={() => { setEditing(person.id); setDeleting(''); }}>Edytuj</button><button type="button" className="ta-icon" aria-label={'Usuń zawodnika ' + person.name} disabled={used(person.id)} title={used(person.id) ? 'Zawodnik ma zapisane zdarzenia meczowe' : 'Usuń zawodnika'} onClick={() => setDeleting(person.id)}><Trash2 size={15} /></button></span>}</li>)}</ul>{!team.players?.length && <p className="ta-note">Brak zawodników</p>}{team.players?.some(person => used(person.id)) && <p className="ta-note">Zawodnika ze zdarzeniami meczowymi nie można usunąć.</p>}</section>;
-}
-
-function Teams({ tournament, submit, busy }) {
-  const [selected, setSelected] = useState(''); const [deleting, setDeleting] = useState('');
-  const team = teamById(tournament, selected);
-  const used = id => tournament.groups.some(group => group.teamIds.includes(id)) || tournament.matches.some(match => match.homeTeamId === id || match.awayTeamId === id || match.events?.some(event => event.teamId === id));
-  const afterSave = next => { if (!team) setSelected(next.teams.find(item => !tournament.teams.some(previous => previous.id === item.id))?.id || ''); };
-  return <><div className="ta-heading"><h3>Drużyny <span>({tournament.teams.length})</span></h3><button type="button" className="ta-secondary" onClick={() => { setSelected(''); setDeleting(''); }}><Plus size={15} />Dodaj drużynę</button></div><ul className="ta-team-list">{tournament.teams.map(item => <li key={item.id} className={selected === item.id ? 'is-selected' : ''}><button type="button" className="ta-team-name" onClick={() => { setSelected(item.id); setDeleting(''); }}><strong>{item.name}</strong><small>{item.players?.length || 0} zawodników</small></button>{deleting === item.id ? <ConfirmDelete label="Usunąć drużynę?" onCancel={() => setDeleting('')} onConfirm={() => submit(null, current => removeTournamentTeam(current, item.id), () => { setDeleting(''); if (selected === item.id) setSelected(''); })} /> : <button type="button" className="ta-icon" aria-label={'Usuń drużynę ' + item.name} title={used(item.id) ? 'Drużyna jest przypisana do grupy lub meczu' : 'Usuń drużynę'} disabled={used(item.id)} onClick={() => setDeleting(item.id)}><Trash2 size={16} /></button>}</li>)}</ul>{tournament.teams.some(item => used(item.id)) && <p className="ta-note">Drużyn przypisanych do grup lub meczów nie można usunąć.</p>}<TeamForm key={'team-form-' + (selected || 'new')} team={team} submit={submit} onSaved={afterSave} busy={busy} />{team && <Roster key={'roster-' + team.id} tournament={tournament} team={team} submit={submit} busy={busy} />}</>;
 }
 
 function TieOrder({ tournament, group, tie, submit, busy }) {
@@ -234,7 +189,7 @@ function Matches({ tournament, submit, commit, busy }) {
     : null;
   useEffect(() => { if (currentId && currentId !== selected) setSelected(currentId); }, [selected, currentId]);
   const teamName = (id, source) => teamById(tournament, id)?.name || sourceLabel(tournament, source);
-  const resultKey = current ? JSON.stringify([current.id, current.homeTeamId, current.awayTeamId, current.status, current.homeScore, current.awayScore, current.homePenalties, current.awayPenalties, current.events]) : '';
+  const resultKey = current ? JSON.stringify([current.id, current.homeTeamId, current.awayTeamId, current.status, current.homeScore, current.awayScore, current.homePenalties, current.awayPenalties, current.shootout, current.walkoverWinnerId, current.events]) : '';
   return <>
     <GroupTies tournament={tournament} submit={submit} busy={busy} pendingOnly />
     <h3>Mecze</h3>
@@ -282,8 +237,8 @@ function Matches({ tournament, submit, commit, busy }) {
   </>;
 }
 
-export default function TournamentAdmin({ tournament, onSave, saving = false }) {
-  const [tab, setTab] = useState('settings'); const [working, setWorking] = useState(false);
+export default function TournamentAdmin({ tournament, onSave, saving = false, startInMatches = false }) {
+  const [tab, setTab] = useState(() => startInMatches && tournament.matches.length ? 'matches' : 'settings'); const [working, setWorking] = useState(false);
   const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const lock = useRef(false); const activeTournament = useRef(tournament);
   activeTournament.current = tournament;
@@ -297,5 +252,19 @@ export default function TournamentAdmin({ tournament, onSave, saving = false }) 
   };
   const submit = (event, transform, afterSave) => { event?.preventDefault(); return commit(transform).then(next => { afterSave?.(next); }).catch(() => {}); };
   useEffect(() => { setError(''); setNotice(''); }, [tournament.id]);
-  return <section className="tournament-admin" aria-label="Zarządzanie turniejem"><nav className="ta-tabs" aria-label="Zarządzanie turniejem">{TABS.map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} disabled={busy} onClick={() => { setTab(id); setError(''); setNotice(''); }}>{label}</button>)}</nav>{error && <div className="ta-feedback is-error" role="alert"><span>{error}</span><button type="button" aria-label="Zamknij błąd" onClick={() => setError('')}><X size={15} /></button></div>}{notice && <div className="ta-feedback" role="status"><Check size={16} /><span>{notice}</span></div>}<fieldset className="ta-body" disabled={busy}>{tab === 'settings' && <Settings tournament={tournament} submit={submit} busy={busy} />}{tab === 'teams' && <Teams tournament={tournament} submit={submit} busy={busy} />}{tab === 'groups' && <Groups tournament={tournament} submit={submit} busy={busy} />}{tab === 'matches' && <Matches tournament={tournament} submit={submit} commit={commit} busy={busy} />}</fieldset></section>;
+  return <section className="tournament-admin" aria-label="Zarządzanie turniejem">
+    <nav className="ta-tabs" aria-label="Zarządzanie turniejem">
+      {TABS.map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} disabled={busy}
+        onClick={() => { setTab(id); setError(''); setNotice(''); }}>{label}</button>)}
+    </nav>
+    {error && <div className="ta-feedback is-error" role="alert"><span>{error}</span><button type="button" aria-label="Zamknij błąd" onClick={() => setError('')}><X size={15} /></button></div>}
+    {notice && <div className="ta-feedback" role="status"><Check size={16} /><span>{notice}</span></div>}
+    <fieldset className="ta-body" disabled={busy}>
+      {tab === 'settings' && <Settings tournament={tournament} submit={submit} busy={busy} />}
+      {tab === 'teams' && <Teams tournament={tournament} submit={submit} busy={busy} />}
+      {tab === 'groups' && <Groups tournament={tournament} submit={submit} busy={busy} />}
+      {tab === 'matches' && <Matches tournament={tournament} submit={submit} commit={commit} busy={busy} />}
+      {tab === 'awards' && <Awards tournament={tournament} submit={submit} busy={busy} />}
+    </fieldset>
+  </section>;
 }

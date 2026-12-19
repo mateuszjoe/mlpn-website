@@ -565,6 +565,7 @@ const ADMIN_SECTION_TO_SLUG = {
   schedule: "terminarz",
   results: "wyniki",
   "active-match": "aktywny-mecz",
+  tournaments: "turnieje",
   contact: "wiadomosci",
   news: "aktualnosci",
   graphics: "grafiki",

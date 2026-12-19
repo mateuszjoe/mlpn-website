@@ -57,6 +57,24 @@ const button = text => [...host.querySelectorAll('button, a')].find(element => e
 const click = async element => act(async () => Simulate.click(element, { button: 0 }));
 const change = async (element, value) => act(async () => Simulate.change(element, { target: { value } }));
 
+test('fans see live attempts outside the regular score and the walkover label without a fake match log', async () => {
+  const [left, right] = archive.teams;
+  const game = { ...archive.matches[0], id: 'pks', stage: 'final', status: 'live', homeTeamId: left.id, awayTeamId: right.id,
+    homeScore: 1, awayScore: 1, events: [], homePenalties: null, awayPenalties: null,
+    shootout: [{ teamId: left.id, playerId: left.players[0].id, scored: true }, { teamId: right.id, playerId: right.players[0].id, scored: false }] };
+  archive.matches = [game];
+  await render(archive.slug + '/mecz/pks');
+  expect(host.querySelector('.tc-score strong').textContent).toBe('1 : 1');
+  expect(host.querySelector('.tc-score small').textContent).toBe('k. 1 : 0');
+  expect(host.querySelector('.tc-shootout').textContent).toContain(left.players[0].name);
+  expect(host.querySelector('.tc-shootout').textContent).toContain(right.players[0].name);
+  expect([...host.querySelectorAll('.tc-shootout em')].map(node => node.textContent)).toEqual(['Gol', 'Pudło']);
+  archive.matches = [{ ...game, id: 'walkover', status: 'finished', shootout: [], homeScore: 0, awayScore: 3, walkoverWinnerId: right.id }];
+  await act(async () => root.render(<Wrapper key="walkover" initialRoute={archive.slug + '/mecz/walkover'} />));
+  expect(host.querySelector('.tc-match-status').textContent).toBe('Walkower');
+  expect(host.textContent).not.toContain('Brak protokołu');
+});
+
 test('a bronze game is featured before the final and listed first for its team', async () => {
   const cup = { ...demo, isDemo: false, status: 'live', slug: 'test-bronze' };
   const game = (index, stage, status, kickoff) => ({ id: stage + index, stage, status, kickoff, events: [],

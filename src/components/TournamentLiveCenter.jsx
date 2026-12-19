@@ -4,6 +4,7 @@ import { tournamentCatalog } from '../data/tournamentDemo';
 import { withHalinowDraw } from '../data/halinowCup2026';
 import { loadTournamentDocuments, saveTournamentDocument, TournamentRepositoryError } from '../services/tournamentRepository';
 import TournamentCenter from '../pages/TournamentCenter';
+import TournamentAdminPanel from './TournamentAdminPanel';
 
 const fallbackCatalog = () => tournamentCatalog.map(tournament => ({ ...tournament, _revision: 0 }));
 const mergeCatalog = documents => {
@@ -24,7 +25,7 @@ export default function TournamentLiveCenter(props) {
   const access = useRef({ canManage, storageReady });
   const editing = useRef(false);
   access.current = { canManage, storageReady };
-  editing.current = /\/organizator\/?$/.test(String(props.route || ''));
+  editing.current = props.adminPanel || /\/organizator\/?$/.test(String(props.route || ''));
 
   const reload = useCallback(async ({ force = false } = {}) => {
     if (!force && (editing.current || document.visibilityState === 'hidden' || saving.current.size)) return null;
@@ -82,6 +83,11 @@ export default function TournamentLiveCenter(props) {
   }, []);
   const create = useCallback(next => save(next, 0), [save]);
   const manualReload = useCallback(() => reload({ force: true }), [reload]);
+
+  if (props.adminPanel) return canManage
+    ? <TournamentAdminPanel darkMode={props.darkMode} catalog={catalog} storageReady={storageReady}
+        loadError={loadError} onSave={save} onReload={manualReload} />
+    : <p role="alert">Zarządzanie turniejem wymaga aktywnego konta administratora.</p>;
 
   return <TournamentCenter {...props} catalog={catalog} canManage={canManage}
     onSave={save} onCreate={create} storageReady={storageReady} loadError={loadError} onReload={manualReload} />;

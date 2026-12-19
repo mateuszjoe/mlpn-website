@@ -1,0 +1,10 @@
+.ta-awards .ta-person-list { border: 1px solid var(--ta-line); border-radius: 4px; }
+.ta-awards .ta-person-list > li > svg { color: var(--tc-gold, #bc8e2c); flex-shrink: 0; }
+.ta-awards .ta-person-name { font-size: 12px; line-height: 1.6; }
+.ta-awards .ta-person-name strong { display: block; font-size: 14px; }
+.ta-awards .ta-row-actions { flex-shrink: 0; }
+@container (max-width: 500px) {
+  .ta-awards .ta-grid { grid-template-columns: 1fr; }
+  .ta-awards .ta-icon { width: 36px; height: 40px; }
+  .ta-awards .ta-confirm { flex-basis: 100%; }
+}

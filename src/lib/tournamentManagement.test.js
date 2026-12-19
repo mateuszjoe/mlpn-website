@@ -1,9 +1,11 @@
 import archives from '../data/tournamentArchives.json';
 import { tournamentCatalog } from '../data/tournamentDemo';
+import { halinowCup2026 } from '../data/halinowCup2026';
 import { getGroupStandings, getGroupTies, getMatchWinner, resolveTournamentMatches, updateTournamentMatch } from './tournamentEngine';
 import { saveTournamentDraft, loadTournamentDraft } from './tournamentStorage';
 import { byKickoff, tournamentPreviewMatches } from './tournamentSchedule';
 import { createManagedTournament, validateManagedTournament, updateTournamentSettings, upsertTournamentTeam, removeTournamentTeam,
+  replaceTournamentTeam, upsertTournamentAward, removeTournamentAward, joinTournamentGroup, tournamentGroupOpenings,
   upsertTournamentPlayer, removeTournamentPlayer, setTournamentGroups, generateTournamentSchedule, generateTournamentBracket, decideGroupTie } from './tournamentManagement';
 
 const startTime = '2026-12-20T09:00:00+01:00';
@@ -18,6 +20,133 @@ const scheduled = (count = 4, groupCount = 1) => generateTournamentSchedule(popu
 const finishGroups = tournament => tournament.matches.filter(match => match.stage === 'group').reduce((current, match) => updateTournamentMatch(current, match.id,
   { status: 'finished', homeScore: Number(match.homeTeamId.slice(1)) < Number(match.awayTeamId.slice(1)) ? 1 : 0,
     awayScore: Number(match.homeTeamId.slice(1)) < Number(match.awayTeamId.slice(1)) ? 0 : 1 }), tournament);
+
+describe('withdrawals, substitutions and individual awards', () => {
+  const confirmed = { removeFixtures: true };
+  const withPlayer = () => upsertTournamentPlayer(scheduled(2), 't1', { id: 'p1', name: 'Jan' });
+  const award = { teamId: 't1', playerId: 'p1', label: 'Król strzelców', value: '12', unit: 'goli' };
+  const times = { A1: '08:24', A2: '09:48', A3: '09:24', A4: '08:48' };
+  const withSpare = () => upsertTournamentTeam(halinowCup2026, { name: 'Rezerwa' });
+
+  test('a team can rejoin an unstarted group with explicit free times without moving any existing fixture', () => {
+    const before = removeTournamentTeam(withSpare(), 'A5', confirmed);
+    const openings = tournamentGroupOpenings(before);
+    expect(openings.map(entry => entry.group.id)).toEqual(['A']);
+    expect(openings[0].slots.map(item => item.time)).toEqual(['08:24', '08:48', '09:24', '09:48']);
+    const after = joinTournamentGroup(before, 'team-1', 'A', times);
+    expect(before.matches).toHaveLength(62);
+    expect(after.groups[0].teamIds).toEqual(['A1', 'A2', 'A3', 'A4', 'team-1']);
+    expect(after.matches.filter(game => game.homeTeamId !== 'team-1')).toEqual(before.matches);
+    expect(after.matches.filter(game => game.homeTeamId === 'team-1').map(game => game.awayTeamId)).toEqual(['A1', 'A4', 'A3', 'A2']);
+    expect(after.matches.map(game => Date.parse(game.kickoff))).toEqual(halinowCup2026.matches.map(game => Date.parse(game.kickoff)));
+    expect(tournamentGroupOpenings(after)).toEqual([]);
+  });
+
+  test('entry never overwrites a full schedule, adds to a started or later group or double-books a court', () => {
+    const full = withSpare();
+    expect(tournamentGroupOpenings(full)).toEqual([]);
+    expect(() => joinTournamentGroup(full, 'team-1', 'A', times)).toThrow(/Zastąp/);
+    const before = removeTournamentTeam(full, 'A5', confirmed);
+    const live = updateTournamentMatch(before, 'A-1', { status: 'live', homeScore: 0, awayScore: 0 });
+    expect(() => joinTournamentGroup(live, 'team-1', 'A', times)).toThrow(/Zastąp/);
+    expect(() => joinTournamentGroup(before, 'team-1', 'E', times)).toThrow(/Zastąp/);
+    expect(() => joinTournamentGroup(before, 'B1', 'A', times)).toThrow(/wolną drużynę/);
+    expect(() => joinTournamentGroup(before, 'team-1', 'A', {})).toThrow(/każdym rywalem/);
+    for (const A1 of ['08:00', '09:49', '10:00']) {
+      expect(() => joinTournamentGroup(before, 'team-1', 'A', { ...times, A1 })).toThrow(/wolną godzinę/);
+    }
+    expect(() => joinTournamentGroup(before, 'team-1', 'A', { ...times, A1: '08:48' })).toThrow(/koliduje/);
+    const shorter = { ...before, matchMinutes: 10 };
+    expect(() => joinTournamentGroup(shorter, 'team-1', 'A', { ...times, A1: '08:49' })).toThrow(/koliduje/);
+  });
+
+  test('an actual additional participant can join when the open intervals fit enough games', () => {
+    const before = { ...withSpare(), matchMinutes: 6 };
+    const extra = { A1: '08:06', A2: '08:18', A3: '08:30', A4: '08:42', A5: '08:54' };
+    const after = joinTournamentGroup(before, 'team-1', 'A', extra);
+    expect(after.matches).toHaveLength(71);
+    expect(after.groups[0].teamIds).toHaveLength(6);
+    expect(after.matches.filter(game => game.homeTeamId !== 'team-1')).toEqual(before.matches);
+  });
+
+  test('withdrawal removes only the named team and its own unstarted fixtures after confirmation', () => {
+    const before = updateTournamentMatch(halinowCup2026, 'A-1', { status: 'finished', homeScore: 2, awayScore: 1 });
+    expect(() => removeTournamentTeam(before, 'A5')).toThrow(/potwierdź/);
+    const after = removeTournamentTeam(before, 'A5', confirmed);
+    expect(before.teams).toHaveLength(22);
+    expect(after.teams).toHaveLength(21);
+    expect(after.matches).toEqual(before.matches.filter(game => ![game.homeTeamId, game.awayTeamId].includes('A5')));
+    expect(after.groups[0].teamIds).toEqual(['A1', 'A2', 'A3', 'A4']);
+    expect(after.groups.slice(1).map(group => group.teamSources)).toEqual(before.groups.slice(1).map(group => group.teamSources));
+    expect(() => removeTournamentTeam(before, 'A1', confirmed)).toThrow(/rozegrane/);
+  });
+
+  test('a team with a roster takes over the exact scheduled slot without inheriting any players', () => {
+    let before = upsertTournamentPlayer(halinowCup2026, 'A5', { name: 'Jan' });
+    before = upsertTournamentTeam(before, { name: 'Rezerwa' });
+    before = upsertTournamentPlayer(before, 'team-1', { name: 'Adam' });
+    const after = replaceTournamentTeam(before, 'A5', 'team-1');
+    expect(after.teams).toHaveLength(22);
+    expect(after.teams[4].players.map(p => p.name)).toEqual(['Adam']);
+    expect(after.groups[0].teamIds).toEqual(['A1', 'A2', 'A3', 'A4', 'team-1']);
+    expect(after.matches.map(match => [match.id, match.kickoff])).toEqual(before.matches.map(match => [match.id, match.kickoff]));
+    expect(after.matches.filter(game => [game.homeTeamId, game.awayTeamId].includes('team-1'))).toHaveLength(4);
+    expect(() => replaceTournamentTeam(before, 'A5', 'B1')).toThrow(/bez grupy/);
+  });
+
+  test('withdrawal never strands a bracket or rewrites a walkover', () => {
+    const bracket = generateTournamentBracket(scheduled(4, 2), { qualifiers: 2 });
+    expect(() => removeTournamentTeam(bracket, 't1', confirmed)).toThrow(/awans/);
+    const before = withPlayer();
+    const game = before.matches[0];
+    const finished = updateTournamentMatch(before, game.id, { status: 'finished', homeScore: 3, awayScore: 0, walkoverWinnerId: game.homeTeamId });
+    expect(() => removeTournamentTeam(finished, game.homeTeamId, confirmed)).toThrow(/rozegrane/);
+    expect(() => removeTournamentTeam(finished, game.awayTeamId, confirmed)).toThrow(/rozegrane/);
+  });
+
+  test('a shootout protects the kicker even when they missed and have no regular events', () => {
+    const cup = withPlayer();
+    const match = { ...cup.matches[0], stage: 'final', status: 'live', homeScore: 0, awayScore: 0,
+      shootout: [{ teamId: 't1', playerId: 'p1', scored: false }] };
+    const before = { ...cup, matches: [match] };
+    expect(() => removeTournamentPlayer(before, 't1', 'p1')).toThrow(/historii/);
+    expect(() => removeTournamentTeam(before, 't1', confirmed)).toThrow(/rozpoczęte/);
+    expect(upsertTournamentPlayer(before, 't1', { id: 'p1', number: 12 }).matches[0].shootout).toEqual(match.shootout);
+  });
+
+  test.each([{ walkoverWinnerId: 't1' }, { shootout: [{}] }, { shootout: null }, { shootout: {} }])('scheduled games cannot carry invalid decisions %j', patch => {
+    const before = scheduled(2);
+    Object.assign(before.matches[0], patch);
+    expect(() => validateManagedTournament(before)).toThrow(/karnych|walkower/);
+  });
+
+  test('awards use roster identity, lock deletion, follow spelling corrections and remain editable', () => {
+    const before = withPlayer();
+    const next = upsertTournamentAward(before, { ...award, playerName: 'Inny' });
+    expect(before.awards).toBeUndefined();
+    expect(next.awards).toEqual([{ ...award, value: 12, id: 'award-1', type: 'scorer', playerName: 'Jan' }]);
+    expect(() => removeTournamentPlayer(next, 't1', 'p1')).toThrow(/wyróżnienie/);
+    expect(() => removeTournamentTeam(next, 't1', confirmed)).toThrow(/wyróżnienia/);
+    const renamed = upsertTournamentPlayer(next, 't1', { id: 'p1', name: 'Jan K.' });
+    expect(renamed.awards[0].playerName).toBe('Jan K.');
+    const edited = upsertTournamentAward(renamed, { id: 'award-1', label: 'Fair play', teamId: 't1', playerId: 'p1' });
+    expect(edited.awards).toEqual([{ id: 'award-1', type: 'custom', label: 'Fair play', teamId: 't1', playerId: 'p1', playerName: 'Jan K.' }]);
+    const removed = removeTournamentAward(edited, 'award-1');
+    expect(removed.awards).toEqual([]);
+    expect(removeTournamentPlayer(removed, 't1', 'p1').teams[0].players).toEqual([]);
+  });
+
+  test('rejects invalid awards even when passed directly to the document validator', () => {
+    const before = upsertTournamentAward(withPlayer(), award);
+    const valid = before.awards[0];
+    for (const patch of [{ playerId: undefined }, { playerName: 'Inny' }, { teamId: 't2' }, { label: ' ' },
+      { type: 'invalid' }, { value: -1 }, { value: null }, { value: 10000 }, { unit: 'x'.repeat(41) }]) {
+      expect(() => validateManagedTournament({ ...before, awards: [{ ...valid, ...patch }] })).toThrow();
+    }
+    expect(() => validateManagedTournament({ ...before, awards: [valid, valid] })).toThrow(/duplikaty/);
+    expect(() => upsertTournamentAward(before, { ...award, teamId: 't2' })).toThrow(/kadry/);
+  });
+});
 
 describe('managed tournament validation and settings', () => {
   test('registration channels and capacity persist without modifying teams, results or legacy defaults', () => {

@@ -27,6 +27,7 @@ import {
   UserPlus,
   ListChecks,
   Trophy,
+  Medal,
   LogOut,
   ArrowLeft,
   Menu,
@@ -41,6 +42,8 @@ import {
   Mail,
 } from "lucide-react";
 
+const TournamentLiveCenter = React.lazy(() => import("../../components/TournamentLiveCenter"));
+
 const ADMIN_MENU_ITEMS = [
   { id: "dashboard", label: "Pulpit", icon: <LayoutDashboard size={18} /> },
   { id: "wizard", label: "Generator", icon: <Wand2 size={18} /> },
@@ -51,6 +54,7 @@ const ADMIN_MENU_ITEMS = [
   { id: "schedule", label: "Terminarz", icon: <ListChecks size={18} /> },
   { id: "results", label: "Wyniki", icon: <Trophy size={18} /> },
   { id: "active-match", label: "Aktywny mecz", icon: <Radio size={18} /> },
+  { id: "tournaments", label: "Turnieje", icon: <Medal size={18} /> },
   { id: "news", label: "Aktualności", icon: <Newspaper size={18} /> },
   { id: "graphics", label: "Grafiki", icon: <ImageIcon size={18} /> },
   { id: "sponsors", label: "Sponsorzy", icon: <Handshake size={18} /> },
@@ -69,6 +73,7 @@ export default function AdminPanel({ darkMode, goHome, activeSection = "dashboar
 
   const adminMenu = ADMIN_MENU_ITEMS.filter((item) => {
     if (item.id === "dashboard") return true;
+    if (item.id === "tournaments") return isAdmin;
     return isAdmin || canAny(ADMIN_SECTION_PERMISSIONS[item.id] || []);
   });
 
@@ -149,6 +154,12 @@ export default function AdminPanel({ darkMode, goHome, activeSection = "dashboar
         return <AdminMatchResults darkMode={darkMode} />;
       case "active-match":
         return <AdminActiveMatch darkMode={darkMode} />;
+      case "tournaments":
+        return isAdmin ? (
+          <React.Suspense fallback={<p role="status">Wczytywanie turniejów…</p>}>
+            <TournamentLiveCenter adminPanel darkMode={darkMode} />
+          </React.Suspense>
+        ) : null;
       case "news":
         return <AdminNews darkMode={darkMode} />;
       case "graphics":

@@ -6,7 +6,9 @@ const fail = message => { throw new Error(message); };
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
 const settingsFields = new Set(['name', 'slug', 'date', 'location', 'description', 'timezone', 'matchMinutes', 'rules', 'status', 'registration']);
 const criteriaIds = ['points', 'headToHead', 'goalDifference', 'goalsScored'];
-const active = match => match.status !== 'scheduled' || match.homeScore != null || match.awayScore != null || match.homePenalties != null || match.awayPenalties != null || !!match.events?.length;
+const active = match => match.status !== 'scheduled' || match.homeScore != null || match.awayScore != null ||
+  match.homePenalties != null || match.awayPenalties != null || !!match.events?.length ||
+  !!match.shootout?.length || match.walkoverWinnerId != null;
 const clone = value => {
   if (typeof value === 'number' && !Number.isFinite(value)) fail('Dane zawierają nieprawidłową liczbę.');
   if (Array.isArray(value)) return value.map(clone);
@@ -38,6 +40,26 @@ const checkedKickoff = value => {
   checkedDate(value.slice(0, 10));
   return value;
 };
+
+export function localTime(value, timezone = 'Europe/Warsaw') {
+  if (!value || Number.isNaN(new Date(value).getTime())) return '';
+  const parts = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(value));
+  const part = name => parts.find(item => item.type === name)?.value;
+  return part('year') + '-' + part('month') + '-' + part('day') + 'T' + part('hour') + ':' + part('minute');
+}
+
+export function timestamp(value, timezone = 'Europe/Warsaw') {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new Error('Podaj datę i godzinę.');
+  const wall = Date.parse(value + ':00Z');
+  let result = wall;
+  for (let iteration = 0; iteration < 3; iteration += 1) {
+    const displayed = Date.parse(localTime(new Date(result).toISOString(), timezone) + ':00Z');
+    result += wall - displayed;
+  }
+  const iso = new Date(result).toISOString();
+  if (localTime(iso, timezone) !== value) throw new Error('Ta godzina nie występuje w wybranej strefie czasowej.');
+  return iso;
+}
 
 function normalizeRules(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Nieprawidłowe zasady punktacji.');
@@ -101,6 +123,35 @@ function normalizeTeam(team) {
     shortName: text(team.shortName ?? team.name, 'krótka nazwa drużyny', true, 150), logo, players };
 }
 
+export const tournamentAwardLabels = {
+  mvp: 'Najlepszy zawodnik', goalkeeper: 'Najlepszy bramkarz', scorer: 'Król strzelców', 'final-mvp': 'MVP finału',
+};
+
+function normalizeAwards(tournament, teams) {
+  const { awards } = tournament;
+  if (!Array.isArray(awards) || awards.length > 128) fail('Podaj listę najwyżej 128 wyróżnień.');
+  unique(awards.map(item => identifier(item?.id)), 'Wyróżnienia');
+  return awards.map(item => {
+    if (typeof item.type !== 'string' || (item.type !== 'custom' && !own(tournamentAwardLabels, item.type))) fail('Nieprawidłowy rodzaj wyróżnienia.');
+    const team = teams.get(item.teamId);
+    if (!team) fail('Wyróżnienie wskazuje nieistniejącą drużynę.');
+    const player = team.players.find(person => person.id === item.playerId);
+    // Some historical reports identify a winner only by name.
+    if (!player && (item.playerId != null || !(tournament.isImported || tournament.isPartialArchive))) {
+      fail('Wybierz zawodnika z kadry wyróżnionej drużyny.');
+    }
+    const award = { ...item, label: text(item.label, 'kategoria wyróżnienia', true, 120),
+      playerName: text(item.playerName, 'nazwisko wyróżnionego zawodnika', true, 150) };
+    if (player && award.playerName !== player.name) fail('Nazwisko wyróżnionego zawodnika jest niezgodne z kadrą.');
+    if (own(item, 'value')) award.value = integer(item.value, 'Wynik wyróżnienia', 0, 9999);
+    if (own(item, 'unit')) {
+      if (item.value == null) fail('Podaj wynik wyróżnienia lub usuń jednostkę.');
+      award.unit = text(item.unit, 'jednostka wyniku', true, 40);
+    }
+    return award;
+  });
+}
+
 /** Validates the whole JSON document without altering imported phases or scores. */
 export function validateManagedTournament(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Nieprawidłowe dane turnieju.');
@@ -128,6 +179,7 @@ export function validateManagedTournament(input) {
   unique(tournament.teams.map(team => team.id), 'Drużyny');
   unique(tournament.teams.flatMap(team => team.players.map(player => player.id)), 'Identyfikatory zawodników');
   const teams = new Map(tournament.teams.map(team => [team.id, team]));
+  if (own(tournament, 'awards')) tournament.awards = normalizeAwards(tournament, teams);
   const assigned = new Set();
   tournament.groups = tournament.groups.map(group => {
     if (!group || !Array.isArray(group.teamIds)) fail('Nieprawidłowy skład grupy.');
@@ -173,6 +225,7 @@ export function validateManagedTournament(input) {
     if (match.kickoff) checkedKickoff(match.kickoff);
     if (match.durationMinutes != null) match.durationMinutes = integer(match.durationMinutes, 'Długość meczu', 1, 180);
     match.court = text(match.court ?? '', 'boisko', false, 100);
+    if (match.status === 'scheduled') validateMatch(tournament, match);
     if (match.status === 'scheduled' && active(match)) fail('Mecz nadchodzący nie może mieć wyniku ani zdarzeń. Zmień jego status.');
     if (match.homeTeamId && !teams.has(match.homeTeamId)) fail('Mecz zawiera nieistniejącą drużynę.');
     if (match.awayTeamId && !teams.has(match.awayTeamId)) fail('Mecz zawiera nieistniejącą drużynę.');
@@ -287,11 +340,121 @@ export function upsertTournamentTeam(input, values) {
   return validateManagedTournament({ ...tournament, teams: existing ? tournament.teams.map(item => item.id === id ? team : item) : [...tournament.teams, team] });
 }
 
-export function removeTournamentTeam(input, id) {
+export function tournamentTeamLinks(tournament, id) {
+  const groups = tournament.groups.filter(group => group.teamIds.includes(id));
+  const matches = tournament.matches.filter(match => match.homeTeamId === id || match.awayTeamId === id);
+  const assigned = Boolean(groups.length || matches.length);
+  let blocked = '';
+  if (matches.some(active)) blocked = 'Drużyna ma rozpoczęte lub rozegrane mecze.';
+  else if (tournament.awards?.some(award => award.teamId === id)) blocked = 'Drużyna ma przypisane wyróżnienia.';
+  else if (tournament.championTeamId === id || tournament.finalStandings?.some(row => row.teamId === id) ||
+      groups.some(group => group.reportedStandings?.some(row => row.teamId === id) || group.teamSources) ||
+      (assigned && (tournament.isImported || tournament.isPartialArchive))) {
+    blocked = 'Drużyna jest powiązana z klasyfikacją lub archiwum turnieju.';
+  }
+  return { groups, matches, assigned, blocked };
+}
+
+export function removeTournamentTeam(input, id, { removeFixtures = false } = {}) {
   const tournament = validateManagedTournament(input);
   if (!tournament.teams.some(team => team.id === id)) fail('Nie znaleziono drużyny.');
-  if (tournament.groups.some(group => group.teamIds.includes(id)) || tournament.matches.some(match => [match.homeTeamId, match.awayTeamId].includes(id))) fail('Najpierw usuń drużynę z grup i nierozpoczętych meczów. Rozegranych spotkań nie można usunąć.');
-  return validateManagedTournament({ ...tournament, teams: tournament.teams.filter(team => team.id !== id) });
+  const { groups, matches, assigned, blocked } = tournamentTeamLinks(tournament, id);
+  if (blocked) fail(blocked);
+  if (assigned && removeFixtures !== true) fail('Najpierw potwierdź usunięcie drużyny z grup i terminarza.');
+  const affected = new Set(matches.map(match => match.id));
+  const remaining = tournament.matches.filter(match => !affected.has(match.id));
+  const sources = [...tournament.groups.flatMap(group => group.teamSources || []),
+    ...remaining.flatMap(match => [match.homeSource, match.awaySource]).filter(Boolean)];
+  if (sources.some(source => affected.has(source.matchId)) || groups.some(group =>
+    group.advancing >= group.teamIds.length ||
+    sources.some(source => source.groupId === group.id && (source.position >= group.teamIds.length || group.teamIds.length <= 2)))) {
+    fail('Usunięcie tej drużyny uniemożliwiłoby awans. Wybierz drużynę na jej miejsce.');
+  }
+  tournament.teams = tournament.teams.filter(team => team.id !== id);
+  tournament.matches = remaining;
+  for (const group of groups) group.teamIds = group.teamIds.filter(teamId => teamId !== id);
+  // Removing the final unplayed pairings may complete a qualification group.
+  if (affected.size) {
+    tournament.groups = syncQualifiedGroups(tournament);
+    const resolved = resolveTournamentMatches(tournament);
+    tournament.matches = remaining.map((match, index) => active(match) ? match : resolved[index]);
+  }
+  return validateManagedTournament(tournament);
+}
+
+/** Place an unassigned team, with its own roster, directly into the departing team's fixtures. */
+export function replaceTournamentTeam(input, id, replacementId) {
+  const tournament = validateManagedTournament(input);
+  const replacement = tournament.teams.find(team => team.id === replacementId);
+  if (!replacement || !tournament.teams.some(team => team.id === id)) fail('Nie znaleziono drużyny.');
+  const source = tournamentTeamLinks(tournament, id);
+  const target = tournamentTeamLinks(tournament, replacementId);
+  if (source.blocked) fail(source.blocked);
+  if (!source.assigned || target.assigned || target.blocked) fail('Wybierz drużynę bez grupy i meczów na miejsce drużyny z terminarza.');
+  tournament.teams = tournament.teams.filter(team => team.id !== replacementId).map(team => team.id === id ? replacement : team);
+  for (const group of source.groups) group.teamIds = group.teamIds.map(teamId => teamId === id ? replacementId : teamId);
+  for (const match of source.matches) {
+    if (match.homeTeamId === id) match.homeTeamId = replacementId;
+    if (match.awayTeamId === id) match.awayTeamId = replacementId;
+  }
+  return validateManagedTournament(tournament);
+}
+
+// On a single court, taking the earliest available start first gives the
+// maximum number of equal-length games that fit between existing kickoffs.
+export function tournamentGroupOpenings(tournament) {
+  if (!tournament.singleCourt || tournament.isImported || tournament.isPartialArchive ||
+      !['upcoming', 'live'].includes(tournament.status)) return [];
+  const duration = (tournament.matchMinutes ?? 12) * 60000;
+  const occupied = tournament.matches.map(match => [Date.parse(match.kickoff), tournamentMatchEnd(match, tournament.matchMinutes)]);
+  const openings = [];
+  for (const group of tournament.groups) {
+    if (group.phase !== 0 || group.teamSources || !group.teamIds.length || (group.numEncounters ?? 1) !== 1 ||
+        !/^\d\d:\d\d–\d\d:\d\d$/.test(group.timeWindow)) continue;
+    const games = tournament.matches.filter(match => match.groupId === group.id);
+    if (games.some(game => active(game) || !game.kickoff)) continue;
+    const [start, finish] = group.timeWindow.split('–').map(time =>
+      Date.parse(timestamp(tournament.date + 'T' + time, tournament.timezone)));
+    const slots = [];
+    let availableFrom = start;
+    let capacity = 0;
+    for (let at = start; at + duration <= finish; at += 60000) {
+      if (occupied.some(([from, to]) => from < at + duration && at < to)) continue;
+      if (at >= availableFrom) {
+        capacity += 1;
+        availableFrom = at + duration;
+      }
+      slots.push({ at, time: localTime(at, tournament.timezone).slice(-5) });
+    }
+    if (capacity >= group.teamIds.length) openings.push({ group, slots });
+  }
+  return openings;
+}
+
+export function joinTournamentGroup(input, teamId, groupId, times) {
+  const tournament = validateManagedTournament(input);
+  const links = tournamentTeamLinks(tournament, teamId);
+  if (links.assigned || links.blocked || !tournament.teams.some(team => team.id === teamId)) {
+    fail('Wybierz wolną drużynę bez grupy i meczów.');
+  }
+  const entry = tournamentGroupOpenings(tournament).find(item => item.group.id === groupId);
+  if (!entry) fail('Grupa już gra albo brakuje wolnych terminów. Możesz użyć opcji „Zastąp” przy wycofanej drużynie.');
+  const { group, slots } = entry;
+  if (!times || Object.keys(times).length !== group.teamIds.length) fail('Wybierz godzinę meczu z każdym rywalem.');
+  const added = new Set();
+  for (const opponentId of group.teamIds) {
+    const slot = slots.find(item => item.time === times[opponentId]);
+    if (!slot) fail('Wybierz wolną godzinę w czasie gry grupy dla każdego rywala.');
+    const id = nextId('extra', tournament.matches.map(match => match.id));
+    const match = { ...emptyMatch(id, 'group'), groupId, homeTeamId: teamId, awayTeamId: opponentId,
+      kickoff: new Date(slot.at).toISOString(), court: '' };
+    const index = tournament.matches.findIndex(other => Date.parse(other.kickoff) > slot.at);
+    tournament.matches.splice(index < 0 ? tournament.matches.length : index, 0, match);
+    added.add(id);
+  }
+  group.teamIds.push(teamId);
+  checkTournamentSchedule(tournament, added);
+  return validateManagedTournament(tournament);
 }
 
 export function upsertTournamentPlayer(input, teamId, values) {
@@ -302,16 +465,52 @@ export function upsertTournamentPlayer(input, teamId, values) {
   const previous = team.players.find(player => player.id === id);
   const player = normalizePlayer({ ...previous, ...clone(values), id });
   team.players = previous ? team.players.map(item => item.id === id ? player : item) : [...team.players, player];
+  if (previous && previous.name !== player.name) {
+    for (const award of tournament.awards || []) if (award.playerId === id) award.playerName = player.name;
+  }
   return validateManagedTournament(tournament);
+}
+
+export function tournamentPlayerLock(tournament, playerId) {
+  if (tournament.matches.some(match => match.events.some(event => event.playerId === playerId) ||
+    match.shootout?.some(kick => kick.playerId === playerId))) return 'Zawodnik jest w protokole meczu. Nie można usunąć jego historii.';
+  if (tournament.awards?.some(award => award.playerId === playerId)) return 'Zawodnik ma przypisane wyróżnienie.';
+  return '';
 }
 
 export function removeTournamentPlayer(input, teamId, playerId) {
   const tournament = validateManagedTournament(input);
   const team = tournament.teams.find(item => item.id === teamId);
   if (!team?.players.some(player => player.id === playerId)) fail('Nie znaleziono zawodnika.');
-  if (tournament.matches.some(match => match.events.some(event => event.playerId === playerId))) fail('Zawodnik ma zapisane zdarzenia meczowe. Nie można usunąć jego historii.');
+  const blocked = tournamentPlayerLock(tournament, playerId);
+  if (blocked) fail(blocked);
   team.players = team.players.filter(player => player.id !== playerId);
   return validateManagedTournament(tournament);
+}
+
+export function upsertTournamentAward(input, values) {
+  const tournament = validateManagedTournament(input);
+  const awards = tournament.awards || [];
+  const previous = awards.find(item => item.id === values.id);
+  if (values.id && !previous) fail('Nie znaleziono wyróżnienia.');
+  const team = tournament.teams.find(item => item.id === values.teamId);
+  const player = team?.players.find(item => item.id === values.playerId);
+  if (!player) fail('Wybierz zawodnika z kadry wyróżnionej drużyny.');
+  const label = text(values.label, 'kategoria wyróżnienia', true, 120);
+  const type = Object.keys(tournamentAwardLabels).find(key => tournamentAwardLabels[key] === label) || 'custom';
+  const award = { id: previous?.id || nextId('award', awards.map(item => item.id)), type, label,
+    teamId: team.id, playerId: player.id, playerName: player.name };
+  if (values.value != null && values.value !== '') award.value = integer(values.value, 'Wynik wyróżnienia', 0, 9999);
+  if (values.unit) award.unit = text(values.unit, 'jednostka wyniku', true, 40);
+  tournament.awards = previous ? awards.map(item => item.id === award.id ? award : item) : [...awards, award];
+  return validateManagedTournament(tournament);
+}
+
+export function removeTournamentAward(input, id) {
+  const tournament = validateManagedTournament(input);
+  if (!tournament.awards?.some(item => item.id === id)) fail('Nie znaleziono wyróżnienia.');
+  tournament.awards = tournament.awards.filter(item => item.id !== id);
+  return tournament;
 }
 
 function affectedMatchIds(tournament, groupIds) {

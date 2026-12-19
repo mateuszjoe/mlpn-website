@@ -1,6 +1,6 @@
 import { tournamentCatalog } from "../data/tournamentDemo";
 import { demoTournament } from "./__fixtures__/tournamentDemo";
-import { getGroupStandings, resolveTournamentMatches, getTournamentStats, updateTournamentMatch, getMatchWinner } from "./tournamentEngine";
+import { getGroupStandings, resolveTournamentMatches, getTournamentStats, updateTournamentMatch, getMatchWinner, getShootoutScore } from "./tournamentEngine";
 import { loadTournamentDraft, saveTournamentDraft, resetTournamentDraft } from "./tournamentStorage";
 import archives from "../data/tournamentArchives.json";
 
@@ -217,6 +217,164 @@ describe("results and individual statistics", () => {
     const changed = updateTournamentMatch(tournament, "final", { homeScore: 2 });
     expect(changed.matches[0].reportedWinnerId).toBeNull();
     expect(getMatchWinner(changed.matches[0])).toBe("A");
+  });
+});
+
+describe("live scoring, walkovers and shootouts", () => {
+  const kick = (teamId, scored) => ({ teamId, playerId: player(teamId).id, scored });
+  const shots = [kick("A", true), kick("B", false)];
+  const game = (tournament, id) => tournament.matches.find(item => item.id === id);
+  const reset = {
+    status: "scheduled", homeScore: null, awayScore: null, homePenalties: null, awayPenalties: null,
+    events: [],
+  };
+  const bracket = () => groupFixture([
+    match("sf1", "A", "B", 1, 1, { stage: "semifinal", status: "live" }),
+    match("sf2", "C", "D", 1, 0, { stage: "semifinal" }),
+    match("final", null, "C", null, null, { stage: "final", status: "scheduled",
+      homeSource: { type: "winner", matchId: "sf1" }, awaySource: { type: "winner", matchId: "sf2" } }),
+    match("third", null, "D", null, null, { stage: "third", status: "scheduled",
+      homeSource: { type: "loser", matchId: "sf1" }, awaySource: { type: "loser", matchId: "sf2" } }),
+  ]);
+
+  test("live attempts are separate from regular goals and only a finished decision seeds medal matches", () => {
+    const events = [{ id: "goal", type: "goal", teamId: "A", playerId: player("A").id, minute: 5 }];
+    const live = updateTournamentMatch(bracket(), "sf1", { shootout: shots, events });
+    const semifinal = game(live, "sf1");
+    expect(semifinal).toMatchObject({ shootout: shots, events, homePenalties: null, awayPenalties: null });
+    expect(semifinal.shootout[0]).not.toBe(shots[0]);
+    expect(getShootoutScore(semifinal)).toEqual({ home: 1, away: 0 });
+    expect(getMatchWinner(semifinal)).toBeNull();
+    expect(game(live, "final").homeTeamId).toBeNull();
+    expect(game(live, "third").homeTeamId).toBeNull();
+    const finished = updateTournamentMatch(live, "sf1", { status: "finished", homePenalties: 1, awayPenalties: 0 });
+    expect(getMatchWinner(game(finished, "sf1"))).toBe("A");
+    expect(game(finished, "final").homeTeamId).toBe("A");
+    expect(game(finished, "third").homeTeamId).toBe("B");
+    expect(getTournamentStats(finished)).toMatchObject({
+      played: 2, live: 0, goals: 3, recordedGoals: 1, unassignedGoals: 2, averageGoals: 1.5,
+      scorers: [{ playerId: player("A").id, goals: 1 }],
+    });
+    expect(getShootoutScore({ homePenalties: 3, awayPenalties: 4 })).toEqual({ home: 3, away: 4 });
+    expect(getShootoutScore({ shootout: [] })).toEqual({ home: 0, away: 0 });
+    expect(getShootoutScore({ shootout: [], homePenalties: '', awayPenalties: '' })).toEqual({ home: 0, away: 0 });
+  });
+
+  test("reversing a shootout clears both the final shootout and the third-place walkover", () => {
+    let tournament = updateTournamentMatch(bracket(), "sf1", {
+      status: "finished", shootout: shots, homePenalties: 1, awayPenalties: 0,
+    });
+    tournament = updateTournamentMatch(tournament, "final", {
+      status: "finished", homeScore: 0, awayScore: 0, homePenalties: 0, awayPenalties: 1,
+      shootout: [kick("A", false), kick("C", true)],
+    });
+    tournament = updateTournamentMatch(tournament, "third", {
+      status: "finished", homeScore: 0, awayScore: 3, walkoverWinnerId: "D",
+    });
+    expect(tournament.status).toBe("completed");
+    const corrected = updateTournamentMatch(tournament, "sf1", {
+      shootout: [kick("A", false), kick("B", true)], homePenalties: 0, awayPenalties: 1,
+    });
+    expect(game(corrected, "final")).toMatchObject({ ...reset, shootout: [], homeTeamId: "B", awayTeamId: "C" });
+    expect(game(corrected, "third")).toMatchObject({ ...reset, walkoverWinnerId: null, homeTeamId: "A", awayTeamId: "D" });
+    expect(corrected.status).toBe("live");
+    expect(game(tournament, "third").walkoverWinnerId).toBe("D");
+    expect(game(tournament, "final").shootout).toHaveLength(2);
+    expect(game(updateTournamentMatch(tournament, "final", { status: "scheduled" }), "final")).toMatchObject({ ...reset, shootout: [] });
+    expect(game(updateTournamentMatch(tournament, "third", { status: "scheduled" }), "third")).toMatchObject({ ...reset, walkoverWinnerId: null });
+  });
+
+  test("local preview restores the attempt log and a walkover with both medal pairings", () => {
+    const base = bracket();
+    const live = updateTournamentMatch(base, "sf1", { shootout: shots });
+    expect(saveTournamentDraft(live)).toBe(true);
+    expect(game(loadTournamentDraft(base), "sf1")).toMatchObject({ status: "live", shootout: shots, homePenalties: null, awayPenalties: null });
+    const finished = updateTournamentMatch(live, "sf1", { status: "finished", homePenalties: 1, awayPenalties: 0 });
+    const awarded = updateTournamentMatch(finished, "sf2", { walkoverWinnerId: "D", homeScore: 0, awayScore: 3 });
+    expect(saveTournamentDraft(awarded)).toBe(true);
+    const restored = loadTournamentDraft(base);
+    expect(game(restored, "sf1")).toMatchObject({ shootout: shots, homePenalties: 1, awayPenalties: 0 });
+    expect(game(restored, "sf2")).toMatchObject({ walkoverWinnerId: "D", homeScore: 0, awayScore: 3 });
+    expect(game(restored, "final")).toMatchObject({ homeTeamId: "A", awayTeamId: "D" });
+    expect(game(restored, "third")).toMatchObject({ homeTeamId: "B", awayTeamId: "C" });
+    resetTournamentDraft(base);
+  });
+
+  test("a walkover gives points and qualification but no player goals or inflated goal average", () => {
+    const fixture = groupFixture([
+      match("group", "A", "B", null, null, { status: "scheduled" }),
+      match("final", null, "C", null, null, { stage: "final", status: "scheduled", groupId: null,
+        homeSource: { type: "group", groupId: "A", position: 1 } }),
+    ]);
+    fixture.groups[0].teamIds = ["A", "B"];
+    const awarded = updateTournamentMatch(fixture, "group", {
+      status: "finished", walkoverWinnerId: "B", homeScore: 0, awayScore: 5,
+    });
+    expect(getGroupStandings(awarded, "A")[0]).toMatchObject({ teamId: "B", points: 3, goalsFor: 5, played: 1 });
+    expect(game(awarded, "final").homeTeamId).toBe("B");
+    expect(getTournamentStats(awarded)).toMatchObject({
+      played: 1, goals: 0, averageGoals: 0, unassignedGoals: 0, scorers: [],
+    });
+    const completed = updateTournamentMatch(awarded, "final", { status: "finished", homeScore: 2, awayScore: 1 });
+    expect(getTournamentStats(completed)).toMatchObject({ played: 2, goals: 3, averageGoals: 3, unassignedGoals: 3 });
+  });
+
+  test.each([
+    ["wrong winner", { walkoverWinnerId: "B" }],
+    ["draw", { awayScore: 3 }],
+    ["unfinished", { status: "live" }],
+    ["player events", { events: [{ id: "g", type: "goal", teamId: "A", playerId: player("A").id }] }],
+    ["attempts", { shootout: shots }],
+    ["totals", { homePenalties: 3, awayPenalties: 2 }],
+  ])("rejects a walkover with %s", (_, patch) => {
+    expect(() => updateTournamentMatch(bracket(), "sf1", {
+      status: "finished", walkoverWinnerId: "A", homeScore: 3, awayScore: 0, ...patch,
+    })).toThrow(/walkower/i);
+  });
+
+  test.each([
+    ["non-list attempts", { shootout: {} }],
+    ["over 500 attempts", { shootout: Array(501).fill(kick("A", true)) }],
+    ["an outside club", { shootout: [kick("C", true)] }],
+    ["another club's player", { shootout: [{ ...kick("B", false), teamId: "A" }] }],
+    ["no taker", { shootout: [{ teamId: "A", scored: true }] }],
+    ["non-boolean outcome", { shootout: [kick("A", 1)] }],
+    ["no draw", { homeScore: 2 }],
+    ["totals while live", { homePenalties: 1, awayPenalties: 0 }],
+    ["no final totals", { status: "finished" }],
+    ["inconsistent totals", { status: "finished", homePenalties: 0, awayPenalties: 1 }],
+    ["tied attempts", { status: "finished", homePenalties: 1, awayPenalties: 1, shootout: [kick("A", true), kick("B", true)] }],
+  ])("rejects a shootout with %s", (_, patch) => {
+    expect(() => updateTournamentMatch(bracket(), "sf1", { shootout: shots, ...patch })).toThrow(/karn/i);
+  });
+
+  test("group draws cannot include attempts", () => {
+    const group = groupFixture([match("ab", "A", "B", 0, 0, { status: "live" })]);
+    expect(() => updateTournamentMatch(group, "ab", { shootout: shots })).toThrow(/pucharowym/);
+  });
+
+  test("accepts 500 attempts and three-digit manual totals, but rejects a fourth digit", () => {
+    const shootout = Array.from({ length: 500 }, (_, i) => shots[i % 2]);
+    expect(game(updateTournamentMatch(bracket(), "sf1", { shootout }), "sf1").shootout).toHaveLength(500);
+    const totals = { status: "finished", homePenalties: 999, awayPenalties: 998 };
+    expect(game(updateTournamentMatch(bracket(), "sf1", totals), "sf1")).toMatchObject(totals);
+    expect(() => updateTournamentMatch(bracket(), "sf1", { ...totals, homePenalties: 1000 })).toThrow(/liczbą/);
+  });
+
+  test("a single court allows editing the live match but blocks another start until it finishes", () => {
+    const initial = groupFixture([
+      match("ab", "A", "B", null, null, { status: "scheduled" }),
+      match("cd", "C", "D", null, null, { status: "scheduled", kickoff: "2025-12-14T09:12:00+01:00" }),
+    ]);
+    const start = { status: "live", homeScore: 0, awayScore: 0 };
+    const live = updateTournamentMatch({ ...initial, singleCourt: true }, "ab", start);
+    const scored = updateTournamentMatch(live, "ab", { homeScore: 1 });
+    expect(() => updateTournamentMatch(scored, "cd", start)).toThrow(/trwa już mecz/);
+    expect(game(scored, "cd").status).toBe("scheduled");
+    const finished = updateTournamentMatch(scored, "ab", { status: "finished" });
+    expect(game(updateTournamentMatch(finished, "cd", start), "cd")).toMatchObject(start);
+    const parallel = updateTournamentMatch({ ...scored, singleCourt: false }, "cd", start);
+    expect(getTournamentStats(parallel).live).toBe(2);
   });
 });
 

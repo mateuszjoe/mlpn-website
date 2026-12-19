@@ -23,3 +23,15 @@
 .ta-tie p{font-size:13px}
 .ta-next-game{width:100%;margin-top:12px;line-height:1.5;overflow-wrap:anywhere}
 @container(max-width:480px){.ta-match-filters{grid-template-columns:1fr}}
+.tournament-admin .ta-tabs{display:flex;flex-wrap:wrap}
+.tournament-admin .ta-tabs button{flex:1 1 98px;min-height:44px}
+.tournament-center.ta-console{max-width:1120px;padding:clamp(10px,2vw,24px)}
+.ta-console-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:16px}
+.ta-console-tools label{flex:1 1 270px;display:grid;gap:4px;color:var(--tc-muted);font-weight:600}
+.ta-console-tools select{width:100%;padding:10px 8px;min-height:44px;background:var(--tc-paper);border:1px solid var(--tc-line);color:var(--tc-ink);border-radius:6px}
+.ta-console-tools .ta-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px;align-self:end}
+.ta-console-tools .ta-links>*{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 12px;border:1px solid var(--tc-line);color:var(--tc-link);background:var(--tc-soft);border-radius:6px;font-weight:600}
+.ta-console-info{font-size:12px;color:var(--tc-muted);padding-bottom:14px}
+.ta-console-info strong{display:inline-block;white-space:nowrap;color:var(--tc-ink)}
+.ta-console .ta-console-warn{padding:10px 12px;margin-bottom:12px;border-left:3px solid var(--tc-gold);color:var(--tc-ink);background:var(--tc-gold-soft)}
+@container(max-width:520px){.ta-console-tools .ta-links{width:100%}.ta-console-tools .ta-links>*{flex:1 1 108px}.ta-console-tools select{font-size:16px}}

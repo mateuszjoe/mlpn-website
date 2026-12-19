@@ -1,0 +1,21 @@
+.ta-teams, .ta-teams .ta-team-name { overflow-wrap: anywhere; }
+.ta-teams input[type=search] { margin-bottom: 10px; }
+.ta-teams .ta-team-list { max-height: 270px; overflow-y: auto; overscroll-behavior: contain; }
+.ta-teams .ta-team-name strong, .ta-teams .ta-person-name { font-size: 13px; }
+.ta-teams .ta-person-name small { color: var(--ta-muted); display: block; margin-top: 4px; font-size: 10px; line-height: 1.5; }
+.ta-teams .ta-team-form, .ta-team-change { margin-top: 20px; }
+.ta-team-change { border: 1px solid var(--ta-line); border-left: 3px solid #bf902d; padding: 16px; }
+.ta-team-change p, .ta-team-change ul { font-size: 12px; line-height: 1.6; margin: 12px 0; }
+.ta-team-change ul { padding: 0; list-style: none; }
+.ta-team-change li { padding: 5px 0; border-top: 1px solid var(--ta-line); }
+.ta-team-change b { color: var(--ta-muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.ta-group-entry { margin-top: 20px; padding: 14px; border: 1px solid var(--ta-line); background: var(--ta-soft); }
+.ta-teams .ta-group-entry h4 { margin-top: 0; }
+.ta-group-entry .ta-grid label { justify-content: flex-end; }
+@container (max-width: 500px) {
+  .ta-teams .ta-team-form .ta-grid { grid-template-columns: 1fr; }
+  .ta-group-entry .ta-grid { grid-template-columns: 1fr; }
+  .ta-teams .ta-team-list { max-height: 208px; }
+  .ta-teams .ta-icon { width: 36px; height: 40px; }
+  .ta-teams .ta-row-actions { gap: 8px; }
+}

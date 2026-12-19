@@ -24,6 +24,12 @@ function visit(path) {
   return parseBrowserRoute();
 }
 
+test('the tournament console stays in the admin panel after a page refresh', () => {
+  const state = visit('/admin/turnieje/?sezon=2026');
+  expect(state).toMatchObject({ activeContext: 'admin', activeSection: 'tournaments' });
+  expect(buildRouteUrl({ ...state, currentSeason: state.season })).toBe('/admin/turnieje?sezon=2026');
+});
+
 test.each([
   ['turnieje', TOURNAMENT_PUBLIC_CONTEXT],
   [TOURNAMENT_PREVIEW_SLUG, TOURNAMENT_PREVIEW_CONTEXT],

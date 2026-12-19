@@ -185,10 +185,11 @@ function rankedPlayers(entries, field) {
 
 export function getTournamentStats(tournament) {
   const matches = resolveTournamentMatches(tournament).filter(match => counts(match) && match.homeTeamId && match.awayTeamId);
+  const playedOnCourt = matches.filter(match => !match.walkoverWinnerId);
   const players = new Map();
   const teams = new Map((tournament.teams || []).map(team => [team.id, team]));
   let recordedGoals = 0;
-  for (const match of matches) {
+  for (const match of playedOnCourt) {
     for (const event of match.events || []) {
       if (![match.homeTeamId, match.awayTeamId].includes(event.teamId)) continue;
       const player = teams.get(event.teamId)?.players?.find(item => item.id === event.playerId);
@@ -202,10 +203,10 @@ export function getTournamentStats(tournament) {
       if (event.type === "red") { row.red += 1; row.cards += 1; }
     }
   }
-  const goals = matches.reduce((sum, match) => sum + match.homeScore + match.awayScore, 0);
+  const goals = playedOnCourt.reduce((sum, match) => sum + match.homeScore + match.awayScore, 0);
   const rows = [...players.values()];
   return { played: matches.filter(match => match.status === "finished").length, live: matches.filter(match => match.status === "live").length,
-    goals, averageGoals: matches.length ? Number((goals / matches.length).toFixed(2)) : 0,
+    goals, averageGoals: playedOnCourt.length ? Number((goals / playedOnCourt.length).toFixed(2)) : 0,
     recordedGoals, unassignedGoals: Math.max(0, goals - recordedGoals), scorers: rankedPlayers(rows, "goals"), assists: rankedPlayers(rows, "assists"), cards: rankedPlayers(rows, "cards") };
 }
 
@@ -215,8 +216,50 @@ function normalizeScore(value) {
   return Number(value);
 }
 
+export function getShootoutScore(match) {
+  if (!match.shootout?.length) return { home: Number(match.homePenalties || 0), away: Number(match.awayPenalties || 0) };
+  const totals = { home: 0, away: 0 };
+  for (const kick of match.shootout) {
+    if (kick.scored && kick.teamId === match.homeTeamId) totals.home += 1;
+    if (kick.scored && kick.teamId === match.awayTeamId) totals.away += 1;
+  }
+  return totals;
+}
+
+function validateDecision(tournament, match) {
+  const { shootout = [], walkoverWinnerId, homeTeamId, awayTeamId } = match;
+  if (!Array.isArray(shootout) || shootout.length > 500) throw new Error("Nieprawidłowa lista rzutów karnych.");
+  if (walkoverWinnerId != null) {
+    const winner = match.homeScore > match.awayScore ? homeTeamId : awayTeamId;
+    if (match.status !== "finished" || match.homeScore === match.awayScore || walkoverWinnerId !== winner) {
+      throw new Error("Wynik walkowera musi wskazywać wybranego zwycięzcę zakończonego meczu.");
+    }
+    if (match.events?.length || shootout.length || match.homePenalties != null || match.awayPenalties != null) {
+      throw new Error("Walkower nie może zawierać zdarzeń ani karnych.");
+    }
+  }
+  if (!shootout.length) return;
+  if (match.status === "scheduled" || match.stage === "group" || match.homeScore !== match.awayScore) {
+    throw new Error("Seria karnych wymaga remisu w rozpoczętym meczu pucharowym.");
+  }
+  const participants = new Map(tournament.teams.filter(team => [homeTeamId, awayTeamId].includes(team.id))
+    .map(team => [team.id, new Set(team.players?.map(player => player.id))]));
+  for (const kick of shootout) {
+    if (!kick?.playerId || !participants.get(kick.teamId)?.has(kick.playerId) || typeof kick.scored !== "boolean") {
+      throw new Error("Wybierz wykonawcę karnego ze składu właściwej drużyny i podaj wynik próby.");
+    }
+  }
+  if (match.status === "finished") {
+    const { home, away } = getShootoutScore(match);
+    if (home === away || home !== match.homePenalties || away !== match.awayPenalties) {
+      throw new Error("Wynik karnych musi zgadzać się z próbami i wyłonić zwycięzcę.");
+    }
+  }
+}
+
 export function validateMatch(tournament, match) {
   if (!["scheduled", "live", "finished"].includes(match.status)) throw new Error("Nieprawidłowy status meczu.");
+  validateDecision(tournament, match);
   if (match.status === "scheduled") return;
   if (!match.homeTeamId || !match.awayTeamId || match.homeTeamId === match.awayTeamId) throw new Error("Najpierw muszą zostać wyłonieni obaj uczestnicy meczu.");
   if (!scored(match)) throw new Error("Podaj wynik obu drużyn.");
@@ -244,7 +287,13 @@ export function validateMatch(tournament, match) {
   }
 }
 
-const PATCH_FIELDS = new Set(["status", "homeScore", "awayScore", "homePenalties", "awayPenalties", "events", "kickoff", "court"]);
+const PATCH_FIELDS = new Set(["status", "homeScore", "awayScore", "homePenalties", "awayPenalties", "events", "kickoff", "court", "walkoverWinnerId", "shootout"]);
+const clearResult = match => ({ ...match, status: "scheduled", homeScore: null, awayScore: null,
+  homePenalties: null, awayPenalties: null, events: [],
+  ...("reportedWinnerId" in match && { reportedWinnerId: null }),
+  ...("outcomeNote" in match && { outcomeNote: null }),
+  ...("walkoverWinnerId" in match && { walkoverWinnerId: null }),
+  ...("shootout" in match && { shootout: [] }) });
 
 /** Immutable local scoring operation. A changed qualifier invalidates dependent
  * results and events, preventing an old score from being assigned to a new team. */
@@ -256,15 +305,19 @@ export function updateTournamentMatch(tournament, matchId, patch) {
   const updated = { ...matches[index], ...patch };
   // An archive may identify a shootout winner without its penalty score. It is
   // historical evidence only; changing the result cannot carry that decision on.
-  if (["homeScore", "awayScore", "homePenalties", "awayPenalties", "status"].some(key =>
+  if (updated.walkoverWinnerId || updated.shootout?.length || ["homeScore", "awayScore", "homePenalties", "awayPenalties", "status"].some(key =>
     Object.prototype.hasOwnProperty.call(patch, key) && String(patch[key]) !== String(matches[index][key]))) {
     updated.reportedWinnerId = null;
     updated.outcomeNote = null;
   }
   if (!Array.isArray(updated.events)) throw new Error("Zdarzenia meczu muszą być listą.");
   updated.events = updated.events.map(event => ({ ...event }));
+  if (Array.isArray(updated.shootout)) updated.shootout = updated.shootout.map(kick => ({ ...kick }));
   for (const key of ["homeScore", "awayScore", "homePenalties", "awayPenalties"]) updated[key] = normalizeScore(updated[key]);
-  if (updated.status === "scheduled") Object.assign(updated, { homeScore: null, awayScore: null, homePenalties: null, awayPenalties: null, events: [] });
+  if (updated.status === "scheduled") Object.assign(updated, clearResult(updated));
+  if (updated.status === "live" && tournament.singleCourt && matches.some(match => match.id !== matchId && match.status === "live")) {
+    throw new Error("Na tym boisku trwa już mecz. Najpierw go zakończ.");
+  }
   if (updated.kickoff && Number.isNaN(Date.parse(updated.kickoff))) throw new Error("Podaj prawidłową datę i godzinę meczu.");
   validateMatch(tournament, updated);
   const previous = matches[index];
@@ -284,8 +337,7 @@ export function updateTournamentMatch(tournament, matchId, patch) {
     resolved.forEach((match, position) => {
       const previous = next.matches[position];
       if (match.homeTeamId !== previous.homeTeamId || match.awayTeamId !== previous.awayTeamId) {
-        next.matches[position] = { ...match, status: "scheduled", homeScore: null, awayScore: null, homePenalties: null, awayPenalties: null,
-          reportedWinnerId: null, outcomeNote: null, events: [] };
+        next.matches[position] = clearResult(match);
         changed = true;
       }
     });
