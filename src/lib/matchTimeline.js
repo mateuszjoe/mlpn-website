@@ -56,14 +56,14 @@ function isScheduled(fixture) {
 }
 
 /** Live first, then confirmed future kickoffs across all leagues and rounds. */
-export function getMatchTimeline(fixtures, { now = simulationNow(), season } = {}) {
+export function getMatchTimeline(fixtures, { now = simulationNow(), season, league = 'all' } = {}) {
   const clock = warsawClock(now);
   const live = [];
   const upcoming = [];
   const undated = [];
 
   for (const fixture of fixtures || []) {
-    if (!inScope(fixture, season)) continue;
+    if (!inScope(fixture, season, league)) continue;
     if (fixtureStatus(fixture) === 'live') {
       live.push(fixture);
       continue;
@@ -97,9 +97,25 @@ export function shiftTimelineDate(date, days) {
   return shifted.toISOString().slice(0, 10);
 }
 
+// Archived schedules start with the last five days of results in the selected league.
+export function getResultsWindowStart(fixtures, { season, league } = {}) {
+  let latest = null;
+  for (const match of fixtures || []) {
+    if (!inScope(match, season, league) || !FINISHED.has(fixtureStatus(match))) continue;
+    const date = publicMatchDate(match);
+    if (date && (!latest || date > latest)) latest = date;
+  }
+  if (!latest) return null;
+  const first = shiftTimelineDate(latest, -4);
+  return first.slice(0, 4) === latest.slice(0, 4) ? first : latest.slice(0, 4) + '-01-01';
+}
+
 /** A calendar window includes empty days and results, without exposing hidden dates. */
-export function getTimelineWindow(fixtures, { startDate, days = 5, league = 'all', season, now = simulationNow() } = {}) {
-  const firstDate = validDate(startDate) || getMatchTimeline(fixtures, { now, season }).startDate;
+export function getTimelineWindow(fixtures, { startDate, days = 5, league = 'all', season, seasonClosed = false, now = simulationNow() } = {}) {
+  const firstDate = validDate(startDate) || (seasonClosed
+    ? getResultsWindowStart(fixtures, { season, league })
+    : getMatchTimeline(fixtures, { now, season, league }).startDate);
+  if (!firstDate) return { days: [], undated: [] };
   const dayCount = Number.isFinite(Number(days)) && Number(days) > 0 ? Math.max(1, Math.min(31, Math.trunc(Number(days)))) : 5;
   const windowDays = Array.from({ length: dayCount }, (_, index) => ({ date: shiftTimelineDate(firstDate, index), matches: [] }));
   const byDate = new Map(windowDays.map(day => [day.date, day]));
@@ -108,6 +124,7 @@ export function getTimelineWindow(fixtures, { startDate, days = 5, league = 'all
   for (const fixture of fixtures || []) {
     if (!inScope(fixture, season, league)) continue;
     const status = fixtureStatus(fixture);
+    if (seasonClosed && !FINISHED.has(status)) continue;
     if (WITHOUT_KICKOFF.has(status)) continue;
     if (!['scheduled', 'live'].includes(status) && !FINISHED.has(status) && !fixture.played) continue;
     const date = publicMatchDate(fixture);

@@ -65,4 +65,4 @@ matches.push(
   fixture('final', '21:00', medalGame('final', 'Finał', 'winner')),
 );
 matches.sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
-module.exports = { slug, date, teams, groups, matches };
+module.exports = { slug, name: 'Halinów Cup 2026', date, teams, groups, matches };

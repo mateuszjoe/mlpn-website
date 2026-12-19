@@ -80,3 +80,39 @@ export function reconcilePlayerCareer(career, appearances, season = RECORDED_STA
   });
   return [...career.filter(row => Number(row.season) !== Number(season)), ...current.values()];
 }
+
+// Historical imports may contain complete scoring totals but no attendance.
+// Only increase their match count when we have distinct matches as evidence.
+export function reconcileCareerHistory(career, appearances) {
+  const rows = reconcilePlayerCareer(career, appearances);
+  const key = row => JSON.stringify([Number(row.season), row.leagueId, row.teamId]);
+  const index = new Map(rows.map(row => [key(row), row]));
+  const historical = new Map();
+  for (const match of appearances) {
+    if (!match.season || Number(match.season) === RECORDED_STATS_SEASON) continue;
+    const identity = key(match);
+    if (!historical.has(identity)) historical.set(identity, new Map());
+    historical.get(identity).set(match.id, match);
+  }
+  for (const [identity, matches] of historical) {
+    const existing = index.get(identity);
+    if (!existing) {
+      const first = matches.values().next().value;
+      const [row] = reconcilePlayerCareer([], [...matches.values()], first.season);
+      index.set(identity, { ...row, partialAppearances: true });
+    } else if (matches.size > existing.appearances) {
+      index.set(identity, { ...existing, appearances: matches.size, partialAppearances: true });
+    }
+  }
+  return [...index.values()].map(row => {
+    if (!row.appearances && (row.goals || row.assists || row.yellowCards || row.redCards)) {
+      return { ...row, partialAppearances: true };
+    }
+    return row;
+  });
+}
+
+export function appearanceLabel(row) {
+  if (!row.partialAppearances) return row.appearances;
+  return row.appearances ? `≥${row.appearances}` : '—';
+}

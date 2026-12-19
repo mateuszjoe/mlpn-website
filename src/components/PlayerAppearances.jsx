@@ -38,7 +38,7 @@ export default function PlayerAppearances({ playerId, career, currentSeason, dar
       <div className="player-appearances__header">
         <div>
           <h2 id="appearances-title">Występy zawodnika</h2>
-          <p>Lista meczów w wybranym sezonie.</p>
+          <p>Mecze potwierdzone obecnością lub zdarzeniami.</p>
         </div>
         <div className="player-appearances__season">
           <span>Sezon</span>
@@ -87,7 +87,7 @@ export default function PlayerAppearances({ playerId, career, currentSeason, dar
                       <span>Żółte <b>{row.yellowCards}</b></span><span>Czerwone <b>{row.redCards}</b></span>
                       {row.ownGoals > 0 && <span>Samobóje <b>{row.ownGoals}</b></span>}
                     </div>
-                    {!row.inLineup && <p className="player-appearances__source">Udział potwierdzony zdarzeniami meczu; brak pełnej listy obecności.</p>}
+                    {!row.inLineup && <p className="player-appearances__source">Udział potwierdzony zdarzeniami meczu. Brak pełnej listy obecności.</p>}
                   </li>
                 );
               })}

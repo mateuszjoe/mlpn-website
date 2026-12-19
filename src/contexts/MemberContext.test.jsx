@@ -105,6 +105,18 @@ test('OAuth redirects outside the member project or its authorize endpoint are r
   expect(window.location.assign).not.toHaveBeenCalled();
 });
 
+test('retrying a failed provider check neither opens an auth error nor restarts the session', async () => {
+  fetchMemberProviders.mockRejectedValueOnce(new Error('offline'));
+  await render();
+  expect(current.providerError).toBe(true);
+  expect(current.authError).toBe('');
+  await act(async () => current.retryProviders());
+  expect(current.providerError).toBe(false);
+  expect(current.providers).toEqual({ google: true, facebook: true });
+  expect(memberClient.auth.getSession).toHaveBeenCalledTimes(1);
+  expect(memberClient.auth.signInWithOAuth).not.toHaveBeenCalled();
+});
+
 test('disabled social providers cannot start login', async () => {
   fetchMemberProviders.mockResolvedValue({ google: false, facebook: false });
   await render();

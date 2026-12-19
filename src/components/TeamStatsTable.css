@@ -1,0 +1,17 @@
+.mlpn-team-stats {
+  container-type: inline-size;
+}
+
+.mlpn-team-stats__wide {
+  display: none;
+}
+
+/* Numeric columns, gaps and padding use 660px. Keep room for a crest and name. */
+@container (min-width: 930px) {
+  .mlpn-team-stats > .mlpn-team-stats__compact {
+    display: none;
+  }
+  .mlpn-team-stats__wide {
+    display: block;
+  }
+}

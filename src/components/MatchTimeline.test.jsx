@@ -72,9 +72,28 @@ test('full schedule covers five calendar days, advances by five days, and filter
   await act(async () => Simulate.change(host.querySelector('select'), { target: { value: '2nd' } }));
   expect(rows()).toHaveLength(1); expect(rows()[0].textContent).toContain('Gospodarze two');
   await click(host.querySelector('[aria-label="Następne 5 dni"]'));
-  expect(host.querySelector('input[type="date"]').value).toBe('2026-10-08'); expect(rows()).toHaveLength(0);
+  expect(host.querySelector('input[type="date"]').value).toBe('2026-10-10'); expect(rows()).toHaveLength(0);
   await click(host.querySelector('.match-schedule__nearest'));
-  expect(host.querySelector('input[type="date"]').value).toBe('2026-10-03'); expect(rows()).toHaveLength(2);
+  expect(host.querySelector('select').value).toBe('2nd');
+  expect(host.querySelector('input[type="date"]').value).toBe('2026-10-05'); expect(rows()).toHaveLength(1);
+});
+
+test('archive opens on the latest results by league, omitting unresolved matches', async () => {
+  const fixtures = [
+    game('final', '2026-09-11', '10:00', { status: 'completed', played: true }),
+    game('earlier', '2026-08-20', '09:00', { league: '2nd', status: 'completed', played: true }),
+    game('stale', '2026-09-10', '08:00'), game('old', null, ''),
+  ];
+  await renderPage({ fixtures, seasonClosed: true });
+  expect(host.querySelector('input[type="date"]').value).toBe('2026-09-07');
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].textContent).toContain('Gospodarze final');
+  await act(async () => Simulate.change(host.querySelector('select'), { target: { value: '2nd' } }));
+  expect(host.querySelector('input[type="date"]').value).toBe('2026-08-16');
+  expect(rows()[0].textContent).toContain('Gospodarze earlier');
+  await renderPage({ fixtures: [fixtures[3]], seasonClosed: true });
+  expect(host.textContent).toContain('Brak wyników');
+  expect(rows()).toHaveLength(0);
 });
 
 test('hidden schedule is separated from dated fixtures and never leaks its date or time', async () => {

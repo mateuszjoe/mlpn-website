@@ -136,6 +136,13 @@
 .tc-reported-group th:nth-child(3) { width: 46px; }
 .tc-confirmed-advance { display: block; margin: 4px 0 0 30px; font-size: 10px; color: var(--tc-muted); }
 .tc-stat-bar[hidden] { display: none; }
+.tc-scorer-honours { margin: 16px 0; padding: 12px 16px; background: var(--tc-gold-soft); border-radius: 10px; }
+.tc-scorer-honours p, .tc-scorer-honours span { display: flex; align-items: center; gap: 8px; }
+.tc-scorer-honours p { flex-wrap: wrap; column-gap: 16px; font-size: 13px; overflow-wrap: anywhere; }
+.tc-scorer-honours span, .tc-scorer-honours b { color: var(--tc-gold); font-weight: 800; }
+.tc-scorer-honours b { margin-left: auto; }
+.tc-scorer-honours + .tc-explanation, .tc-switch + .tc-explanation { margin: 12px 0!important; font-size: 12px; }
+.tc-match-profile-teams > :only-child { grid-column: 1 / -1; }
 .tc-bracket { grid-template-columns: repeat(var(--tc-round-count, 3), minmax(242px, 1fr)); min-width: calc(var(--tc-round-count, 3) * 270px - 28px); }
 @container(max-width:480px) { .tc-bracket { grid-template-columns: repeat(var(--tc-round-count, 3), minmax(235px, 1fr)); min-width: calc(var(--tc-round-count, 3) * 257px - 22px); } }
 @container(max-width:480px) { .tc-catalog-status { max-width: 88px; text-align: center; line-height: 1.5; } }

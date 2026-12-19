@@ -178,7 +178,7 @@
       "scope": "Sezon 2026 · I–III liga",
       "status": "verified",
       "sourceLabel": "Wyniki sezonu 2026",
-      "sourceUrl": "https://mlpn.pl/mecz/2522a9ac-ef4f-4c1d-b155-5aa0679952bc",
+      "sourceUrl": "https://mlpn.pl/mecz/2522a9ac-ef4f-4c1d-b155-5aa0679952bc?sezon=2026",
       "sourceNote": "Suma bramek obu drużyn. Mecze rozegrane na boisku, bez walkowerów.",
       "ranking": [
         {
@@ -186,7 +186,7 @@
           "value": 20,
           "detail": "15:5 · I liga · 11.04.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/2522a9ac-ef4f-4c1d-b155-5aa0679952bc",
+          "sourceUrl": "https://mlpn.pl/mecz/2522a9ac-ef4f-4c1d-b155-5aa0679952bc?sezon=2026",
           "rank": 1
         },
         {
@@ -194,7 +194,7 @@
           "value": 17,
           "detail": "16:1 · I liga · 13.09.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184",
+          "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184?sezon=2026",
           "rank": 2
         },
         {
@@ -202,7 +202,7 @@
           "value": 17,
           "detail": "15:2 · I liga · 18.10.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/6127c623-aa3b-43a7-b2a7-bf74467b1222",
+          "sourceUrl": "https://mlpn.pl/mecz/6127c623-aa3b-43a7-b2a7-bf74467b1222?sezon=2026",
           "rank": 2
         },
         {
@@ -210,7 +210,7 @@
           "value": 17,
           "detail": "13:4 · I liga · 13.09.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/48b8b90d-5a8c-4817-a6bb-a082a2c75a95",
+          "sourceUrl": "https://mlpn.pl/mecz/48b8b90d-5a8c-4817-a6bb-a082a2c75a95?sezon=2026",
           "rank": 2
         },
         {
@@ -218,7 +218,7 @@
           "value": 16,
           "detail": "1:15 · I liga · 21.06.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486",
+          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486?sezon=2026",
           "rank": 5
         },
         {
@@ -226,7 +226,7 @@
           "value": 16,
           "detail": "2:14 · III liga · 18.10.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/e8484cb4-32de-4ecc-8b22-a601f9769474",
+          "sourceUrl": "https://mlpn.pl/mecz/e8484cb4-32de-4ecc-8b22-a601f9769474?sezon=2026",
           "rank": 5
         },
         {
@@ -234,7 +234,7 @@
           "value": 16,
           "detail": "6:10 · III liga · 18.10.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/6e9e3807-a53e-4d2b-9dad-a84f0d088da1",
+          "sourceUrl": "https://mlpn.pl/mecz/6e9e3807-a53e-4d2b-9dad-a84f0d088da1?sezon=2026",
           "rank": 5
         },
         {
@@ -242,7 +242,7 @@
           "value": 16,
           "detail": "3:13 · II liga · 11.11.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/e3f81b3f-76f5-42e5-9a4c-1a6688ff597f",
+          "sourceUrl": "https://mlpn.pl/mecz/e3f81b3f-76f5-42e5-9a4c-1a6688ff597f?sezon=2026",
           "rank": 5
         }
       ]
@@ -260,7 +260,7 @@
       "scope": "Sezon 2026 · I–III liga",
       "status": "verified",
       "sourceLabel": "Wyniki sezonu 2026",
-      "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184",
+      "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184?sezon=2026",
       "sourceNote": "Różnica bramek w jednym spotkaniu rozegranym na boisku. Nie jest to suma goli.",
       "ranking": [
         {
@@ -268,7 +268,7 @@
           "value": 15,
           "detail": "16:1 · I liga · 13.09.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184",
+          "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184?sezon=2026",
           "rank": 1
         },
         {
@@ -276,7 +276,7 @@
           "value": 14,
           "detail": "1:15 · I liga · 21.06.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486",
+          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486?sezon=2026",
           "rank": 2
         },
         {
@@ -284,7 +284,7 @@
           "value": 14,
           "detail": "0:14 · II liga · 21.10.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/a0f80fe6-9292-4222-bad4-ba0d5b8970cd",
+          "sourceUrl": "https://mlpn.pl/mecz/a0f80fe6-9292-4222-bad4-ba0d5b8970cd?sezon=2026",
           "rank": 2
         },
         {
@@ -292,7 +292,7 @@
           "value": 13,
           "detail": "15:2 · I liga · 18.10.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/6127c623-aa3b-43a7-b2a7-bf74467b1222",
+          "sourceUrl": "https://mlpn.pl/mecz/6127c623-aa3b-43a7-b2a7-bf74467b1222?sezon=2026",
           "rank": 4
         },
         {
@@ -300,7 +300,7 @@
           "value": 13,
           "detail": "1:14 · I liga · 10.05.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/6ce6069e-a731-4228-98af-3685bd5322fa",
+          "sourceUrl": "https://mlpn.pl/mecz/6ce6069e-a731-4228-98af-3685bd5322fa?sezon=2026",
           "rank": 4
         }
       ]
@@ -318,7 +318,7 @@
       "scope": "Sezon 2026 · I–III liga",
       "status": "verified",
       "sourceLabel": "Wyniki sezonu 2026",
-      "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184",
+      "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184?sezon=2026",
       "sourceNote": "Bramki skuteczniejszej drużyny w jednym spotkaniu rozegranym na boisku. Wynik zachowuje kolejność gospodarz–gość.",
       "ranking": [
         {
@@ -326,7 +326,7 @@
           "value": 16,
           "detail": "16:1 · I liga · 13.09.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184",
+          "sourceUrl": "https://mlpn.pl/mecz/473a7bc6-4ca6-4c9b-bc4b-04f492fb3184?sezon=2026",
           "rank": 1
         },
         {
@@ -334,7 +334,7 @@
           "value": 15,
           "detail": "1:15 · I liga · 21.06.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486",
+          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486?sezon=2026",
           "rank": 2
         },
         {
@@ -342,7 +342,7 @@
           "value": 15,
           "detail": "15:2 · I liga · 18.10.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/6127c623-aa3b-43a7-b2a7-bf74467b1222",
+          "sourceUrl": "https://mlpn.pl/mecz/6127c623-aa3b-43a7-b2a7-bf74467b1222?sezon=2026",
           "rank": 2
         },
         {
@@ -350,7 +350,7 @@
           "value": 15,
           "detail": "15:5 · I liga · 11.04.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/2522a9ac-ef4f-4c1d-b155-5aa0679952bc",
+          "sourceUrl": "https://mlpn.pl/mecz/2522a9ac-ef4f-4c1d-b155-5aa0679952bc?sezon=2026",
           "rank": 2
         },
         {
@@ -358,7 +358,7 @@
           "value": 14,
           "detail": "2:14 · III liga · 18.10.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/e8484cb4-32de-4ecc-8b22-a601f9769474",
+          "sourceUrl": "https://mlpn.pl/mecz/e8484cb4-32de-4ecc-8b22-a601f9769474?sezon=2026",
           "rank": 5
         },
         {
@@ -366,7 +366,7 @@
           "value": 14,
           "detail": "0:14 · II liga · 21.10.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/a0f80fe6-9292-4222-bad4-ba0d5b8970cd",
+          "sourceUrl": "https://mlpn.pl/mecz/a0f80fe6-9292-4222-bad4-ba0d5b8970cd?sezon=2026",
           "rank": 5
         },
         {
@@ -374,7 +374,7 @@
           "value": 14,
           "detail": "1:14 · I liga · 10.05.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/6ce6069e-a731-4228-98af-3685bd5322fa",
+          "sourceUrl": "https://mlpn.pl/mecz/6ce6069e-a731-4228-98af-3685bd5322fa?sezon=2026",
           "rank": 5
         }
       ]
@@ -401,7 +401,7 @@
           "value": 8,
           "detail": "I liga · 12.04.2026–21.06.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486",
+          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486?sezon=2026",
           "matchIds": [
             "2316bb6d-9b80-4998-94f9-02ef15582582",
             "521099fc-800e-4cbf-85d1-d30a8035fb50",
@@ -419,7 +419,7 @@
           "value": 6,
           "detail": "III liga · 06.07.2026–27.09.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/149d47e4-23f4-4b78-81b9-75ae4e193d59",
+          "sourceUrl": "https://mlpn.pl/mecz/149d47e4-23f4-4b78-81b9-75ae4e193d59?sezon=2026",
           "matchIds": [
             "ae7729f1-b5db-4e90-b539-686f2b0e0de5",
             "7cde4372-3d27-4630-8996-60eb34fc422e",
@@ -435,7 +435,7 @@
           "value": 6,
           "detail": "II liga · 29.03.2026–16.05.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/2315d422-7da4-4654-b993-c57d4db13817",
+          "sourceUrl": "https://mlpn.pl/mecz/2315d422-7da4-4654-b993-c57d4db13817?sezon=2026",
           "matchIds": [
             "145ed30a-5a67-497c-9975-652d65a44566",
             "bf6dae30-f372-4249-9f1a-ef7d54e8d3f5",
@@ -451,7 +451,7 @@
           "value": 6,
           "detail": "I liga · 27.09.2026–08.11.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/5d7d8a22-98a8-4460-b57d-11e93b0be5ed",
+          "sourceUrl": "https://mlpn.pl/mecz/5d7d8a22-98a8-4460-b57d-11e93b0be5ed?sezon=2026",
           "matchIds": [
             "2149ad0f-4b7e-4418-b520-2645af5ae708",
             "b9cdb8fb-387a-46f9-9e11-e002e2bd8625",
@@ -467,7 +467,7 @@
           "value": 6,
           "detail": "III liga · 13.09.2026–17.10.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/03e15cc9-4c02-4624-8338-bae7e08a4ebb",
+          "sourceUrl": "https://mlpn.pl/mecz/03e15cc9-4c02-4624-8338-bae7e08a4ebb?sezon=2026",
           "matchIds": [
             "f220abb7-32d1-4474-abe1-addb90a5df6a",
             "100a5366-eba0-4400-b5ae-68286b8ae031",
@@ -501,7 +501,7 @@
           "value": 3,
           "detail": "III liga · 25.10.2026–08.11.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/fd76acf6-7f3f-4da9-9325-8b9c43cbdcaa",
+          "sourceUrl": "https://mlpn.pl/mecz/fd76acf6-7f3f-4da9-9325-8b9c43cbdcaa?sezon=2026",
           "matchIds": [
             "17123298-c713-401f-8fa6-fdca40dc5dfe",
             "f01735af-2765-422c-a256-ec6c5e0e4bc1",
@@ -514,7 +514,7 @@
           "value": 3,
           "detail": "III liga · 23.05.2026–21.06.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/1dd9e439-f45b-4352-920a-cf22fe1a6719",
+          "sourceUrl": "https://mlpn.pl/mecz/1dd9e439-f45b-4352-920a-cf22fe1a6719?sezon=2026",
           "matchIds": [
             "7d3d09c6-c6f5-4cb9-ac17-7050e06d2c40",
             "4a8016b3-ee7a-456b-8918-ddbc72ca369b",
@@ -527,7 +527,7 @@
           "value": 2,
           "detail": "III liga · 29.03.2026–12.04.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/20836a5b-14f9-46bd-be1e-13f0bc73caea",
+          "sourceUrl": "https://mlpn.pl/mecz/20836a5b-14f9-46bd-be1e-13f0bc73caea?sezon=2026",
           "matchIds": [
             "670e2209-030d-4f60-9025-ae673f1f2077",
             "20836a5b-14f9-46bd-be1e-13f0bc73caea"
@@ -539,7 +539,7 @@
           "value": 2,
           "detail": "II liga · 26.04.2026–10.05.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/7a6f4a40-de8b-43fa-b443-d0cfd953fa7d",
+          "sourceUrl": "https://mlpn.pl/mecz/7a6f4a40-de8b-43fa-b443-d0cfd953fa7d?sezon=2026",
           "matchIds": [
             "8ea6bb2b-6208-4a76-8713-972dddbbaa87",
             "7a6f4a40-de8b-43fa-b443-d0cfd953fa7d"
@@ -551,7 +551,7 @@
           "value": 2,
           "detail": "III liga · 16.05.2026–23.05.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/7d3d09c6-c6f5-4cb9-ac17-7050e06d2c40",
+          "sourceUrl": "https://mlpn.pl/mecz/7d3d09c6-c6f5-4cb9-ac17-7050e06d2c40?sezon=2026",
           "matchIds": [
             "460a4225-bfdd-42f0-8fad-a7c417308d8d",
             "7d3d09c6-c6f5-4cb9-ac17-7050e06d2c40"
@@ -563,7 +563,7 @@
           "value": 2,
           "detail": "II liga · 28.06.2026–19.09.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/04f0f199-aefc-4d6e-8fc5-b1f2c2474ce7",
+          "sourceUrl": "https://mlpn.pl/mecz/04f0f199-aefc-4d6e-8fc5-b1f2c2474ce7?sezon=2026",
           "matchIds": [
             "5d472ca3-0559-4b36-9d53-8b85bad7ace5",
             "04f0f199-aefc-4d6e-8fc5-b1f2c2474ce7"
@@ -575,7 +575,7 @@
           "value": 2,
           "detail": "III liga · 06.09.2026–14.09.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/05df065e-08b4-495b-bb01-9bca9aad39e6",
+          "sourceUrl": "https://mlpn.pl/mecz/05df065e-08b4-495b-bb01-9bca9aad39e6?sezon=2026",
           "matchIds": [
             "90452878-5e8a-4a9b-9057-1b739b5d7958",
             "05df065e-08b4-495b-bb01-9bca9aad39e6"
@@ -587,7 +587,7 @@
           "value": 2,
           "detail": "II liga · 13.09.2026–19.09.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/04f0f199-aefc-4d6e-8fc5-b1f2c2474ce7",
+          "sourceUrl": "https://mlpn.pl/mecz/04f0f199-aefc-4d6e-8fc5-b1f2c2474ce7?sezon=2026",
           "matchIds": [
             "7e2daccf-4763-485a-8813-7534a99d3d6f",
             "04f0f199-aefc-4d6e-8fc5-b1f2c2474ce7"
@@ -599,7 +599,7 @@
           "value": 2,
           "detail": "III liga · 27.10.2026–02.11.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/f01735af-2765-422c-a256-ec6c5e0e4bc1",
+          "sourceUrl": "https://mlpn.pl/mecz/f01735af-2765-422c-a256-ec6c5e0e4bc1?sezon=2026",
           "matchIds": [
             "17692c13-92d0-448b-9647-45cd1d4f9927",
             "f01735af-2765-422c-a256-ec6c5e0e4bc1"
@@ -611,7 +611,7 @@
           "value": 2,
           "detail": "II liga · 14.06.2026–30.08.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/317a8741-88d7-4fd1-ad89-866c9a7982ad",
+          "sourceUrl": "https://mlpn.pl/mecz/317a8741-88d7-4fd1-ad89-866c9a7982ad?sezon=2026",
           "matchIds": [
             "3de4d362-954b-42a6-af54-cbe8e4e1fea6",
             "317a8741-88d7-4fd1-ad89-866c9a7982ad"
@@ -641,7 +641,7 @@
           "value": 7,
           "detail": "III liga · 29.06.2026–10.10.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/0cc72740-220a-4a2c-a148-00e9f4babf55",
+          "sourceUrl": "https://mlpn.pl/mecz/0cc72740-220a-4a2c-a148-00e9f4babf55?sezon=2026",
           "matchIds": [
             "76151b87-d3c7-403e-ac32-16d1145e4229",
             "ae7729f1-b5db-4e90-b539-686f2b0e0de5",
@@ -658,7 +658,7 @@
           "value": 6,
           "detail": "III liga · 12.09.2026–18.10.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/e8484cb4-32de-4ecc-8b22-a601f9769474",
+          "sourceUrl": "https://mlpn.pl/mecz/e8484cb4-32de-4ecc-8b22-a601f9769474?sezon=2026",
           "matchIds": [
             "b1870ed8-133f-4e4d-b247-b532de85cbc5",
             "45a23d66-5e40-49ba-b2df-c33513366ec6",
@@ -674,7 +674,7 @@
           "value": 6,
           "detail": "I liga · 29.03.2026–27.05.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/7e16caec-f58d-40b0-98a0-f62e8d6b9308",
+          "sourceUrl": "https://mlpn.pl/mecz/7e16caec-f58d-40b0-98a0-f62e8d6b9308?sezon=2026",
           "matchIds": [
             "1d76a6d8-c56f-4feb-8d5b-458a0e5ac713",
             "2522a9ac-ef4f-4c1d-b155-5aa0679952bc",
@@ -690,7 +690,7 @@
           "value": 5,
           "detail": "II liga · 05.09.2026–03.10.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/bfc1c00d-3aee-4fef-bff2-de7c6f4d4de1",
+          "sourceUrl": "https://mlpn.pl/mecz/bfc1c00d-3aee-4fef-bff2-de7c6f4d4de1?sezon=2026",
           "matchIds": [
             "40b8c2c4-91cb-4a79-b2fa-dfd7413fe6e9",
             "4a95d23e-1350-41e2-9e68-1c35aedd1222",
@@ -705,7 +705,7 @@
           "value": 5,
           "detail": "II liga · 19.04.2026–08.06.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/a4391c9c-655a-4d22-90d8-b2590fc609b6",
+          "sourceUrl": "https://mlpn.pl/mecz/a4391c9c-655a-4d22-90d8-b2590fc609b6?sezon=2026",
           "matchIds": [
             "cf798c98-9afa-476b-be6f-ec7c89c0a8b5",
             "c50787de-ebf4-4131-8f0a-5d6d26d2f480",
@@ -720,7 +720,7 @@
           "value": 5,
           "detail": "II liga · 17.05.2026–05.09.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/2f4e7d41-463f-4519-a946-2e39d997ad60",
+          "sourceUrl": "https://mlpn.pl/mecz/2f4e7d41-463f-4519-a946-2e39d997ad60?sezon=2026",
           "matchIds": [
             "67b9d490-1843-45cc-b973-46e742a02990",
             "31f3abe5-6fdb-4d28-a435-0bb157b43c3b",
@@ -753,7 +753,7 @@
           "value": 10,
           "detail": "II liga · 05.09.2026–15.11.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/d351de35-1211-4eb4-b20a-b206a130661c",
+          "sourceUrl": "https://mlpn.pl/mecz/d351de35-1211-4eb4-b20a-b206a130661c?sezon=2026",
           "matchIds": [
             "40b8c2c4-91cb-4a79-b2fa-dfd7413fe6e9",
             "4a95d23e-1350-41e2-9e68-1c35aedd1222",
@@ -773,7 +773,7 @@
           "value": 9,
           "detail": "II liga · 29.03.2026–05.09.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/2f4e7d41-463f-4519-a946-2e39d997ad60",
+          "sourceUrl": "https://mlpn.pl/mecz/2f4e7d41-463f-4519-a946-2e39d997ad60?sezon=2026",
           "matchIds": [
             "145ed30a-5a67-497c-9975-652d65a44566",
             "7634b83f-397d-49a4-ac26-e2bae6458640",
@@ -792,7 +792,7 @@
           "value": 8,
           "detail": "I liga · 29.03.2026–21.06.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486",
+          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486?sezon=2026",
           "matchIds": [
             "1f4df952-af5d-45a9-830c-b4911e96768f",
             "457671e2-dd06-4e8a-9df3-d13ab84ec722",
@@ -810,7 +810,7 @@
           "value": 8,
           "detail": "III liga · 29.03.2026–15.06.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/20d9545f-aa38-4f2b-9c66-b49528cdb623",
+          "sourceUrl": "https://mlpn.pl/mecz/20d9545f-aa38-4f2b-9c66-b49528cdb623?sezon=2026",
           "matchIds": [
             "18d7c94b-20d6-4ee9-bad3-bd5cb111aef1",
             "cffe9d45-5884-44ed-b17f-3acb7a138fed",
@@ -828,7 +828,7 @@
           "value": 7,
           "detail": "III liga · 29.06.2026–10.10.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/0cc72740-220a-4a2c-a148-00e9f4babf55",
+          "sourceUrl": "https://mlpn.pl/mecz/0cc72740-220a-4a2c-a148-00e9f4babf55?sezon=2026",
           "matchIds": [
             "76151b87-d3c7-403e-ac32-16d1145e4229",
             "ae7729f1-b5db-4e90-b539-686f2b0e0de5",
@@ -863,7 +863,7 @@
           "value": 11,
           "detail": "III liga · 05.09.2026–11.11.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/a202b2c0-4ee7-4ca0-9a15-776e76645323",
+          "sourceUrl": "https://mlpn.pl/mecz/a202b2c0-4ee7-4ca0-9a15-776e76645323?sezon=2026",
           "matchIds": [
             "43d3e131-33d1-4c00-9995-8f7f368fa554",
             "4da22d13-459b-4266-a681-1b23a78f37c9",
@@ -884,7 +884,7 @@
           "value": 9,
           "detail": "III liga · 13.09.2026–07.11.2026",
           "leagueCode": "3rd",
-          "sourceUrl": "https://mlpn.pl/mecz/632f0c08-156c-4908-8427-a5f96bd84e9d",
+          "sourceUrl": "https://mlpn.pl/mecz/632f0c08-156c-4908-8427-a5f96bd84e9d?sezon=2026",
           "matchIds": [
             "3c975bbf-4ac7-4b89-a7c6-4864ccebf69c",
             "90494bab-ce1d-4a46-8b27-45c8c8325de2",
@@ -903,7 +903,7 @@
           "value": 8,
           "detail": "I liga · 12.04.2026–21.06.2026",
           "leagueCode": "1st",
-          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486",
+          "sourceUrl": "https://mlpn.pl/mecz/4894cb76-ec75-421e-a9d0-ad3810434486?sezon=2026",
           "matchIds": [
             "2316bb6d-9b80-4998-94f9-02ef15582582",
             "521099fc-800e-4cbf-85d1-d30a8035fb50",
@@ -921,7 +921,7 @@
           "value": 8,
           "detail": "II liga · 26.04.2026–12.09.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/4a95d23e-1350-41e2-9e68-1c35aedd1222",
+          "sourceUrl": "https://mlpn.pl/mecz/4a95d23e-1350-41e2-9e68-1c35aedd1222?sezon=2026",
           "matchIds": [
             "8ea6bb2b-6208-4a76-8713-972dddbbaa87",
             "7a6f4a40-de8b-43fa-b443-d0cfd953fa7d",
@@ -939,7 +939,7 @@
           "value": 8,
           "detail": "II liga · 27.09.2026–16.11.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/1183ae25-4c32-43e4-a3e4-10e07b6d84c0",
+          "sourceUrl": "https://mlpn.pl/mecz/1183ae25-4c32-43e4-a3e4-10e07b6d84c0?sezon=2026",
           "matchIds": [
             "4ba8a24d-8b42-4086-ac91-934a782c9732",
             "34ca790c-9128-48ce-9c74-8c18f069e9f1",
@@ -957,7 +957,7 @@
           "value": 8,
           "detail": "II liga · 26.04.2026–05.09.2026",
           "leagueCode": "2nd",
-          "sourceUrl": "https://mlpn.pl/mecz/2f4e7d41-463f-4519-a946-2e39d997ad60",
+          "sourceUrl": "https://mlpn.pl/mecz/2f4e7d41-463f-4519-a946-2e39d997ad60?sezon=2026",
           "matchIds": [
             "679b078e-b665-438a-92b6-0001578f7d9f",
             "50a43af5-2a18-4451-a2df-9834005f8f78",

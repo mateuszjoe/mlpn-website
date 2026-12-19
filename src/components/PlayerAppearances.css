@@ -1,3 +1,33 @@
+.player-profile-summary { overflow-wrap: anywhere; }
+.player-profile-team { max-width: 24%; }
+.player-career { container-type:inline-size; }
+.player-career__line {
+  display:grid;
+  grid-template-columns:64px minmax(0,1fr) repeat(5, minmax(45px,7%));
+  align-items:center;
+  gap:8px;
+  padding:12px 16px;
+  font-variant-numeric:tabular-nums;
+  font-weight:700;
+  overflow-wrap:anywhere;
+  border-top:1px solid rgb(128 145 171 / .22);
+}
+.player-career__line > span:nth-child(n+3) { text-align:right; }
+.player-career__line small { display:none; }
+.player-career__labels { border:0; font-size:12px; }
+.player-career__labels, .player-career__line:last-child { background:rgb(128 145 171 / .09); }
+@container (max-width: 600px) {
+  .player-career__line { grid-template-columns:repeat(5,minmax(0,1fr)); padding:12px 8px; gap:8px 4px; font-size:13px; }
+  .player-career__line > :nth-child(2) { grid-column:2/-1; }
+  .player-career__line > span:nth-child(n+3) { text-align:center; }
+  .player-career__line small { display:block; font-size:10px; opacity:.8; }
+  .player-career__labels { display:none; }
+  .player-career__labels + .player-career__line { border:0; }
+}
+@media (max-width:640px) {
+  .player-profile-summary > :first-child { display:none; }
+  .player-profile-summary .player-profile-team { width:80px; max-width:35%; }
+}
 .player-appearances { --appearance-muted: #64748b; --appearance-border: #e2e8f0; --appearance-soft: #f8fafc; color: #172033; }
 .player-appearances--dark { --appearance-muted: #aab8ce; --appearance-border: #334155; --appearance-soft: rgba(255,255,255,.04); color: #f1f5f9; }
 .player-appearances__header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; }

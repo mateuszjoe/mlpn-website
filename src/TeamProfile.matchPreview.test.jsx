@@ -2,11 +2,12 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act, Simulate } from 'react-dom/test-utils';
 import { TeamProfile } from './App';
-import { fetchMatchDetails, fetchTeamProfile, fetchTeamRoster, fetchTeamHistory } from './services/supabaseQueries';
+import { fetchMatchDetails, fetchTeamProfile, fetchTeamRoster, fetchTeamHistory, fetchStandings } from './services/supabaseQueries';
 
 jest.mock('./lib/supabase', () => ({ publicSupabase: {}, supabase: {} }));
 jest.mock('./services/supabaseQueries', () => ({
   fetchMatchDetails: jest.fn(), fetchTeamProfile: jest.fn(), fetchTeamRoster: jest.fn(), fetchTeamHistory: jest.fn(),
+  fetchStandings: jest.fn(),
 }));
 
 const played = {
@@ -33,6 +34,7 @@ beforeEach(() => {
   fetchTeamProfile.mockResolvedValue({}); fetchTeamRoster.mockResolvedValue([]); fetchTeamHistory.mockResolvedValue([]);
   fetchMatchDetails.mockResolvedValue({ events: [event, { ...event, id: 'goal-2' }], lineups: [] });
   props = {
+    now: new Date('2026-12-01T10:00:00Z'),
     darkMode: false, team: 'Gospodarze', leagueId: '1st', currentSeason: 2026,
     teamRow: {}, recentMatches: [played], matches: [played], fixtures: [played, upcoming, hidden, live],
     stats: { tableByLeague: {}, teamStats: {} }, playersByTeam: {},
@@ -99,6 +101,57 @@ test('upcoming matches show their date while hidden fixtures do not disclose the
   expect(dialog().textContent).toContain('Termin wkrótce');
   expect(dialog().textContent).not.toContain('2027-02-28');
   expect(dialog().textContent).not.toContain('21:45');
+});
+
+test('a stale scheduled fixture is never the next match', async () => {
+  await render({ now: new Date('2026-12-12T10:00:00Z') });
+  expect(miniLink('upcoming-1')).toBeUndefined();
+  expect(miniLink('played-1')).toBeDefined();
+});
+
+test('closed season shows results only and fills a missing final position from the correct league', async () => {
+  fetchTeamHistory.mockResolvedValue([
+    { season: 2026, leagueCode: '1st', league: 'I Liga', position: null },
+    { season: 2025, leagueCode: '2nd', league: 'II Liga', position: null },
+  ]);
+  const teamRow = { team: 'Gospodarze', league: '1st', pos: 1, played: 18 };
+  await render({ seasonClosed: true, teamRow, standingsReady: false });
+  expect(host.textContent).not.toContain('🏆');
+  await render({ seasonClosed: true, teamRow });
+  expect(host.textContent).not.toContain('Najbliższe 5');
+  expect(host.textContent).toContain('2026I Liga🏆1');
+  expect(host.textContent).toContain('2025II Liga—');
+  expect(miniLink('played-1')).toBeDefined();
+  expect(miniLink('hidden-1')).toBeUndefined();
+});
+
+test('older team profiles fill only a missing 2026 result from the corresponding final table', async () => {
+  const history = [
+    { season: 2026, leagueCode: '1st', league: 'I Liga', position: null },
+    { season: 2025, leagueCode: '2nd', league: 'II Liga', position: null },
+  ];
+  fetchTeamHistory.mockResolvedValue(history);
+  const row = { team: 'Gospodarze', league: '1st', pos: 4, played: 18 };
+  const teamStats = { Gospodarze: row };
+  fetchStandings.mockResolvedValue({ teamStats });
+  const options = { currentSeason: 2025, seasonClosed: true, setFinalTeams2026: jest.fn(),
+    teamRow: { team: 'Gospodarze', league: '2nd', pos: 3, played: 20 } };
+  await render(options);
+  expect(fetchStandings).toHaveBeenCalledWith(2026);
+  expect(options.setFinalTeams2026).toHaveBeenCalledWith(teamStats);
+  await render({ ...options, finalTeams2026: teamStats });
+  expect(host.textContent).toContain('2026I Liga4');
+  expect(host.textContent).toContain('2025II Liga—');
+  await render({ ...options, finalTeams2026: { Gospodarze: { ...row, withdrawn: true } } });
+  expect(host.textContent).toContain('2026I Liga—');
+  expect(fetchStandings).toHaveBeenCalledTimes(1);
+});
+
+test('an archived position is preserved without any additional table request', async () => {
+  fetchTeamHistory.mockResolvedValue([{ season: 2026, leagueCode: '1st', league: 'I Liga', position: 2 }]);
+  await render({ currentSeason: 2025, seasonClosed: true, setFinalTeams2026: jest.fn() });
+  expect(host.textContent).toContain('2026I Liga2');
+  expect(fetchStandings).not.toHaveBeenCalled();
 });
 
 test('a live match uses the original live score rather than the null schedule result', async () => {

@@ -1,7 +1,7 @@
 import { publicSupabase } from '../lib/supabase';
 import { createReadOnlyPreviewFetch, IS_REVIEW_PREVIEW } from '../lib/readOnlyPreview';
-import { fetchPlayerAppearances } from './playerAppearancesService';
-import { reconcilePlayerCareer, RECORDED_STATS_SEASON } from '../lib/playerAppearances';
+import { fetchPlayerAppearances, fetchDirectoryAppearances } from './playerAppearancesService';
+import { reconcileCareerHistory, RECORDED_STATS_SEASON } from '../lib/playerAppearances';
 import { IS_SIMULATION, SIMULATION_DATE, simulationDateKey } from '../lib/reviewSimulation';
 
 // Drużyny-atrapy (rezerwacje miejsc, pauzy) - filtrowane z wyników
@@ -1113,110 +1113,74 @@ export async function fetchTeamsDirectory() {
   }));
 }
 
-export async function fetchPlayersDirectory() {
-  const [players, seasonStats, rosterRows] = await Promise.all([
-    fetchAllPublicRows((from, to) =>
-      publicSupabase
-        .from('players')
-        .select('id, first_name, last_name, display_name, position, birth_year, city, is_active')
-        .order('last_name', { ascending: true })
-        .order('first_name', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to)
-    ),
-    fetchAllPublicRows((from, to) =>
-      publicSupabase
-        .from('player_season_stats')
-        .select('id, player_id, goals, assists, yellow_cards, red_cards, appearances')
-        .order('id', { ascending: true })
-        .range(from, to)
-    ),
-    fetchAllPublicRows((from, to) =>
-      publicSupabase
-        .from('team_players')
-        .select('id, player_id, left_date, seasons(year), teams(name), leagues(code, name)')
-        .order('id', { ascending: true })
-        .range(from, to)
-    ),
-  ]);
+export const DIRECTORY_PAGE_SIZE = 24;
 
-  const totalsByPlayer = {};
-  for (const row of seasonStats || []) {
-    const pid = row.player_id;
-    if (!pid) continue;
-    if (!totalsByPlayer[pid]) {
-      totalsByPlayer[pid] = {
-        appearances: 0,
-        goals: 0,
-        assists: 0,
-        yellowCards: 0,
-        redCards: 0,
-      };
-    }
-    totalsByPlayer[pid].appearances += row.appearances || 0;
-    totalsByPlayer[pid].goals += row.goals || 0;
-    totalsByPlayer[pid].assists += row.assists || 0;
-    totalsByPlayer[pid].yellowCards += row.yellow_cards || 0;
-    totalsByPlayer[pid].redCards += row.red_cards || 0;
+// PostgREST receives a constrained expression rather than raw user input.
+// Retain accent-insensitive matching, including Ł, without a database extension.
+function directoryPattern(query) {
+  const chars = { a: '[aąĄ]', c: '[cćĆ]', e: '[eęĘ]', l: '[lłŁ]', n: '[nńŃ]', o: '[oóÓ]', s: '[sśŚ]', z: '[zźżŹŻ]' };
+  return String(query).normalize('NFD').toLowerCase().replace(/ł/g, 'l').replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\d'-]+/gu, ' ').trim().slice(0, 60).replace(/[acelnosz]/g, c => chars[c] || c);
+}
+
+function statsRow(c) {
+  return {
+    seasonId: c.season_id, leagueId: c.league_id, teamId: c.team_id,
+    season: c.seasons?.year, team: c.teams?.name || '', league: c.leagues?.name || '', leagueCode: c.leagues?.code || '',
+    goals: c.goals || 0, assists: c.assists || 0, yellowCards: c.yellow_cards || 0, redCards: c.red_cards || 0,
+    appearances: c.appearances || 0,
+  };
+}
+
+export async function fetchPlayersDirectory({ page = 0, query = '', scope = 'active', season, signal } = {}) {
+  const term = directoryPattern(query);
+  const registered = scope === 'registered' && Number(season) > 0;
+  const fields = [
+    'id,first_name,last_name,display_name,position,birth_year,city,is_active',
+    'team_players(left_date,seasons(year),teams(name),leagues(code,name))',
+    'player_season_stats(season_id,league_id,team_id,appearances,goals,assists,yellow_cards,red_cards,seasons(year))',
+  ];
+  if (registered) fields.push('roster:team_players!inner(seasons!inner())');
+  if (term) {
+    const year = registered ? ',seasons!inner()' : '';
+    fields.push('club:team_players(teams!inner()' + year + ')', 'division:team_players(leagues!inner()' + year + ')');
   }
-
-  const latestTeamByPlayer = {};
-  for (const row of rosterRows || []) {
-    const playerId = row.player_id;
-    if (!playerId || !row.teams?.name) continue;
-
-    const candidate = {
-      team: row.teams.name || '',
-      league: row.leagues?.name || '',
-      leagueCode: row.leagues?.code || '',
-      season: row.seasons?.year || 0,
-      isCurrent: !row.left_date,
-    };
-
-    const current = latestTeamByPlayer[playerId];
-    if (!current) {
-      latestTeamByPlayer[playerId] = candidate;
-      continue;
-    }
-
-    if ((candidate.season || 0) > (current.season || 0)) {
-      latestTeamByPlayer[playerId] = candidate;
-      continue;
-    }
-
-    if ((candidate.season || 0) === (current.season || 0) && candidate.isCurrent && !current.isCurrent) {
-      latestTeamByPlayer[playerId] = candidate;
+  let request = publicSupabase.from('players').select(fields.join(','), { count: 'exact' });
+  if (scope === 'active') request = request.eq('is_active', true);
+  if (registered) {
+    for (const alias of (term ? ['roster', 'club', 'division'] : ['roster'])) {
+      request = request.eq(alias + '.seasons.year', season).is(alias + '.left_date', null);
     }
   }
-
-  return (players || []).map((p) => {
-    const displayName =
-      p.display_name?.trim() ||
-      [p.first_name, p.last_name].filter(Boolean).join(' ').trim() ||
-      'Bez nazwy';
-    const latestTeam = latestTeamByPlayer[p.id] || null;
+  if (term) {
+    request = request.filter('club.teams.name', 'imatch', term).filter('division.leagues.name', 'imatch', term)
+      .or(['display_name', 'first_name', 'last_name', 'position', 'city']
+        .map(field => field + '.imatch.' + term).concat('club.not.is.null', 'division.not.is.null').join(','));
+  }
+  const offset = page * DIRECTORY_PAGE_SIZE;
+  request = request.order('last_name').order('first_name').order('id').range(offset, offset + DIRECTORY_PAGE_SIZE - 1);
+  if (signal) request = request.abortSignal(signal);
+  const { data: players, error, count } = await request;
+  if (error) throw error;
+  const evidence = await fetchDirectoryAppearances(players.map(p => p.id), signal);
+  const rows = players.map(p => {
+    const career = reconcileCareerHistory(p.player_season_stats.map(statsRow), evidence.get(p.id));
+    const totals = { appearances: 0, goals: 0, assists: 0, yellowCards: 0, redCards: 0 };
+    for (const stat of career) {
+      for (const field of ['appearances', 'goals', 'assists', 'yellowCards', 'redCards']) totals[field] += stat[field];
+      if (stat.partialAppearances) totals.partialAppearances = true;
+    }
+    const team = p.team_players.filter(r => r.teams?.name)
+      .sort((a,b) => (b.seasons?.year || 0) - (a.seasons?.year || 0) || Number(!!a.left_date) - Number(!!b.left_date))[0];
     return {
-      id: p.id,
-      name: displayName,
-      firstName: p.first_name || '',
-      lastName: p.last_name || '',
-      position: p.position || '',
-      birthYear: p.birth_year || null,
-      city: p.city || '',
-      isActive: p.is_active !== false,
-      currentTeam: latestTeam?.team || '',
-      currentLeague: latestTeam?.league || '',
-      currentLeagueCode: latestTeam?.leagueCode || '',
-      currentSeason: latestTeam?.season || null,
-      totals: totalsByPlayer[p.id] || {
-        appearances: 0,
-        goals: 0,
-        assists: 0,
-        yellowCards: 0,
-        redCards: 0,
-      },
+      id: p.id, name: p.display_name?.trim() || [p.first_name, p.last_name].filter(Boolean).join(' ') || 'Bez nazwy',
+      position: p.position, birthYear: p.birth_year, city: p.city, isActive: p.is_active !== false,
+      currentTeam: team?.teams?.name || '', currentLeague: team?.leagues?.name || '', currentSeason: team?.seasons?.year,
+      isRegistered: !!team && !team.left_date && Number(team.seasons?.year) === Number(season),
+      totals,
     };
   });
+  return { rows, count };
 }
 
 // ============================================================
@@ -1224,7 +1188,7 @@ export async function fetchPlayersDirectory() {
 // ============================================================
 
 export async function fetchPlayerProfile(playerId) {
-  const [{ data: player }, { data: career }, { data: rosterRows }, recordedAppearances] = await Promise.all([
+  const [playerResponse, statsResponse, rosterResponse, recordedAppearances] = await Promise.all([
     publicSupabase
       .from('players')
       .select('id, first_name, last_name, display_name, position, birth_year, preferred_foot, photo_url, city, is_active')
@@ -1238,25 +1202,16 @@ export async function fetchPlayerProfile(playerId) {
       .from('team_players')
       .select('season_id, league_id, team_id, seasons(year), leagues(code, name), teams(name)')
       .eq('player_id', playerId),
-    fetchPlayerAppearances(playerId, RECORDED_STATS_SEASON),
+    fetchPlayerAppearances(playerId),
   ]);
+  for (const result of [playerResponse, statsResponse, rosterResponse]) {
+    if (result.error) throw result.error;
+  }
+  const player = playerResponse.data, career = statsResponse.data, rosterRows = rosterResponse.data;
 
   const seasonLeagueKey = (row) => `${row.season_id ?? row.seasonId ?? ''}|${row.league_id ?? row.leagueId ?? ''}`;
 
-  const careerFromStats = (career || []).map(c => ({
-    seasonId: c.season_id,
-    leagueId: c.league_id,
-    teamId: c.team_id,
-    season: c.seasons?.year,
-    team: c.teams?.name || '',
-    league: c.leagues?.name || '',
-    leagueCode: c.leagues?.code || '',
-    goals: c.goals || 0,
-    assists: c.assists || 0,
-    yellowCards: c.yellow_cards || 0,
-    redCards: c.red_cards || 0,
-    appearances: c.appearances || 0,
-  }));
+  const careerFromStats = (career || []).map(statsRow);
 
   const existingSeasonLeagues = new Set(careerFromStats.map(seasonLeagueKey));
   const seenSupplemental = new Set();
@@ -1287,7 +1242,7 @@ export async function fetchPlayerProfile(playerId) {
 
   const leagueOrder = { '1st': 1, '2nd': 2, '3rd': 3 };
 
-  const careerRows = reconcilePlayerCareer([...careerFromStats, ...supplementalCareer], recordedAppearances)
+  const careerRows = reconcileCareerHistory([...careerFromStats, ...supplementalCareer], recordedAppearances)
     .sort((a, b) => {
       const seasonDiff = (b.season || 0) - (a.season || 0);
       if (seasonDiff !== 0) return seasonDiff;
@@ -1302,5 +1257,11 @@ export async function fetchPlayerProfile(playerId) {
     })
     .map(({ seasonId, leagueId, teamId, ...row }) => row);
 
-  return { player, career: careerRows, appearancesBySeason: { [RECORDED_STATS_SEASON]: recordedAppearances } };
+  const appearancesBySeason = { [RECORDED_STATS_SEASON]: [] };
+  for (const row of careerRows) appearancesBySeason[row.season] = [];
+  for (const match of recordedAppearances) {
+    if (!match.season) continue;
+    (appearancesBySeason[match.season] ||= []).push(match);
+  }
+  return { player, career: careerRows, appearancesBySeason };
 }

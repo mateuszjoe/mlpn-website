@@ -327,6 +327,41 @@ test('missing historical score is described honestly in its profile', async () =
   expect(host.textContent).toContain('Brak wyniku i protokołu');
 });
 
+test('upcoming Halinów fixture shows the kickoff without empty rosters or missing result alerts', async () => {
+  await render('halinow-2026/mecz/A-1');
+  expect(host.querySelector('.tc-match-status').textContent).toBe('Nadchodzący');
+  expect(host.querySelector('.tc-score').textContent).toBe('08:00');
+  expect(host.textContent).not.toMatch(/Brak danych|Brak wyniku|Brak protokołu|Zgłoszona kadra/);
+});
+
+test('knockout notes distinguish medals from advancing to the next round and never invent shootout scores', async () => {
+  await render('halinowcup2025/mecz/1ClvDqWEsgGXkIWO5TmN');
+  expect(host.querySelector('.tc-match-note').textContent).toBe('3. miejsce · Kick Sport (po rzutach karnych)');
+  expect(host.querySelector('.tc-score small')).toBeNull();
+  await act(async () => root.render(<TournamentCenter route="pucharburmistrza2025/mecz/uqTSvFQqYiunpEaCHXtd" />));
+  expect(host.querySelector('.tc-match-note').textContent).toBe('Zwycięzca turnieju · STARSZAKI (po rzutach karnych)');
+  expect(host.textContent).not.toContain('Awans');
+});
+
+test('the archive shows a two-day date and official scoring award separately from partial event totals', async () => {
+  await render('halinowcup2025/statystyki');
+  expect(host.querySelector('.tc-title-meta').textContent).toContain('20–21 grudnia 2025');
+  expect(host.querySelector('.tc-switch [aria-pressed=true]').textContent).toBe('Drużyny');
+  expect(host.querySelector('.tc-scorer-honours').textContent).toContain('10 goli w turnieju');
+  await click(button('Strzelcy'));
+  expect(host.querySelector('.tc-explanation').textContent).toContain('1 z 227 goli');
+  expect(host.querySelector('.tc-ranking-heading').textContent).toContain('Gole w protokołach');
+  expect(host.querySelector('.tc-ranking-row strong').textContent).toBe('1');
+  await click(host.querySelector('.tc-scorer-honours .tc-player-link'));
+  expect(host.querySelector('.tc-profile-heading h2').textContent).toBe('Konrad Śliwka');
+  expect(host.querySelector('.tc-scorer-honours').textContent).toContain('10 goli w turnieju');
+  expect(host.querySelector('.tc-stat-bar b').textContent).toBe('1');
+  expect(host.querySelector('.tc-stat-bar').textContent).toContain('gole w protokołach');
+  expect(host.querySelector('.tc-match-events summary').textContent).toContain('1 zdarzenie');
+  await click(button('Wszystkie turnieje'));
+  expect(host.querySelector('.tc-catalog-list').textContent).toContain('20–21 grudnia 2025');
+});
+
 test('champion is shown for confirmed finals and absent for unresolved finals', async () => {
   await render('halinowcup2025');
   expect(host.querySelector('.tc-champion').textContent).toContain('Zwycięzca turnieju');

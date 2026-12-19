@@ -1,9 +1,9 @@
-import { fetchSeasonConfig, fetchTopRed, fetchPlayerProfile, fetchAllMatches, fetchLiveMatches } from './supabaseQueries';
+import { fetchSeasonConfig, fetchTopRed, fetchPlayerProfile, fetchPlayersDirectory, fetchAllMatches, fetchLiveMatches } from './supabaseQueries';
 import { publicSupabase } from '../lib/supabase';
-import { fetchPlayerAppearances } from './playerAppearancesService';
+import { fetchDirectoryAppearances, fetchPlayerAppearances } from './playerAppearancesService';
 
 jest.mock('../lib/supabase', () => ({ publicSupabase: { from: jest.fn() } }));
-jest.mock('./playerAppearancesService', () => ({ fetchPlayerAppearances: jest.fn() }));
+jest.mock('./playerAppearancesService', () => ({ fetchPlayerAppearances: jest.fn(), fetchDirectoryAppearances: jest.fn() }));
 
 let responses, requests;
 
@@ -11,6 +11,7 @@ beforeEach(() => {
   responses = {};
   requests = [];
   fetchPlayerAppearances.mockReset();
+  fetchDirectoryAppearances.mockReset();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   publicSupabase.from.mockReset().mockImplementation(table => {
     const request = { table, filters: [] };
@@ -18,6 +19,10 @@ beforeEach(() => {
     const builder = {
       select: fields => { request.fields = fields; return builder; },
       eq: (column, value) => { request.filters.push([column, value]); return builder; },
+      is: (column, value) => { request.filters.push([column, value]); return builder; },
+      filter: (column, _, value) => { request.filters.push([column, value]); return builder; },
+      or: value => { request.or = value; return builder; },
+      range: (start, end) => { request.range = [start, end]; return builder; },
       gt: () => builder,
       order: () => builder,
       single: () => builder,
@@ -28,6 +33,31 @@ beforeEach(() => {
 });
 
 afterEach(() => { jest.restoreAllMocks(); });
+
+test('directory restricts totals and evidence to the requested page, and can search current rosters', async () => {
+  responses.players = { count: 40, data: [{ id: 'player', display_name: 'Jan Test', is_active: true,
+    team_players: [{ seasons: { year: 2026 }, teams: { name: 'Al Mar Wołomin' } }],
+    player_season_stats: [{ season_id: 'one', league_id: 'league', team_id: 'old', goals: 25, appearances: 0, seasons: { year: 2021 } }],
+  }] };
+  fetchDirectoryAppearances.mockResolvedValue(new Map([['player', [{ id: 'match', season: 2021, teamId: 'old', leagueId: 'league' }]]]));
+  const data = await fetchPlayersDirectory({ page: 1, scope: 'registered', season: 2026, query: 'Wolomin' });
+  expect(data.count).toBe(40);
+  expect(data.rows[0]).toMatchObject({ isRegistered: true, totals: { appearances: 1, partialAppearances: true, goals: 25 } });
+  expect(requests).toHaveLength(1);
+  expect(requests[0].range).toEqual([24, 47]);
+  expect(requests[0].filters).toContainEqual(['roster.seasons.year', 2026]);
+  expect(requests[0].filters).toContainEqual(['club.left_date', null]);
+  expect(requests[0].or).toContain('club.not.is.null');
+  expect(requests[0].or).toContain('[lłŁ]');
+  expect(fetchDirectoryAppearances).toHaveBeenCalledWith(['player'], undefined);
+});
+
+test('untrusted search punctuation cannot change PostgREST logic', async () => {
+  responses.players = { data: [], count: 0 };
+  await fetchPlayersDirectory({ query: 'Ann),is_active.eq.false' });
+  expect(requests[0].or).not.toContain('is_active.eq.false');
+  expect(requests[0].filters).toContainEqual(['is_active', true]);
+});
 
 test('live refresh requests only live rows from the selected season, with full fixture mapping', async () => {
   responses.v_matches = { data: [{
@@ -110,8 +140,8 @@ test('Filipowicz profile and appearance list share three matches and two goals i
   const profile = await fetchPlayerProfile('player');
   expect(profile.career).toHaveLength(1);
   expect(profile.career[0]).toMatchObject({ appearances: 3, goals: 2, assists: 0, yellowCards: 0, redCards: 0 });
-  expect(profile.appearancesBySeason[2026]).toBe(matches);
-  expect(fetchPlayerAppearances).toHaveBeenCalledWith('player', 2026);
+  expect(profile.appearancesBySeason[2026]).toEqual(matches);
+  expect(fetchPlayerAppearances).toHaveBeenCalledWith('player');
 });
 
 test('a recorded appearance adds a missing 2026 summary', async () => {

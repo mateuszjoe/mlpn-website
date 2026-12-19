@@ -19,9 +19,10 @@ async function allRows(factory) {
 }
 
 export async function fetchPlayerAppearances(playerId, seasonYear) {
-  const filterSeason = query => query
-    .eq('matches.seasons.year', Number(seasonYear))
-    .in('matches.status', ['completed', 'walkover_home', 'walkover_away']);
+  const filterSeason = query => {
+    if (seasonYear != null) query = query.eq('matches.seasons.year', Number(seasonYear));
+    return query.in('matches.status', ['completed', 'walkover_home', 'walkover_away']);
+  };
   const [lineups, events] = await Promise.all([
     allRows(() => filterSeason(publicSupabase.from('match_lineups')
       .select(`id, match_id, team_id, ${MATCH_JOIN}`)
@@ -31,4 +32,27 @@ export async function fetchPlayerAppearances(playerId, seasonYear) {
       .or(`player_id.eq.${playerId},assist_player_id.eq.${playerId}`))),
   ]);
   return buildPlayerAppearances(playerId, lineups, events);
+}
+
+// Batch the selected page, using only the match fields needed to identify
+// a season and validate participation. Keep the same deduplication as profiles.
+export async function fetchDirectoryAppearances(ids, signal) {
+  const rows = new Map();
+  if (!ids.length) return rows;
+  const projection = 'matches!inner(id,season_id,league_id,status,home_team_id,away_team_id,seasons!inner(year))';
+  const load = factory => allRows(() => {
+    let request = factory().in('matches.status', ['completed', 'walkover_home', 'walkover_away']);
+    if (signal) request = request.abortSignal(signal);
+    return request;
+  });
+  const list = ids.join(',');
+  const [lineups, events] = await Promise.all([
+    load(() => publicSupabase.from('match_lineups')
+      .select('team_id,player_id,' + projection).in('player_id', ids)),
+    load(() => publicSupabase.from('match_events')
+      .select('id,team_id,player_id,assist_player_id,event_type,is_own_goal,' + projection)
+      .or(`player_id.in.(${list}),assist_player_id.in.(${list})`)),
+  ]);
+  for (const id of ids) rows.set(id, buildPlayerAppearances(id, lineups.filter(r => r.player_id === id), events));
+  return rows;
 }

@@ -1,4 +1,4 @@
-import { buildPlayerAppearances, reconcilePlayerCareer } from './playerAppearances';
+import { appearanceLabel, buildPlayerAppearances, reconcileCareerHistory, reconcilePlayerCareer } from './playerAppearances';
 
 const match = (id, date = '2026-10-19', status = 'completed') => ({
   id, status, match_date: date, match_time: '19:30:00', round: 22,
@@ -75,4 +75,26 @@ test('creates missing team and league rows after a transfer without double count
 test('removing the final participation resets stale counters instead of retaining them', () => {
   const [row] = reconcilePlayerCareer([{ season: 2026, teamId: 'away', appearances: 2, goals: 3 }], []);
   expect(row).toMatchObject({ appearances: 0, goals: 0, assists: 0, yellowCards: 0, redCards: 0 });
+});
+
+test('historical match evidence supplies a minimum, preserving larger imported totals', () => {
+  const original = { teamId: 'old', leagueId: 'one', season: 2021, appearances: 0, goals: 25 };
+  const former = { ...original, teamId: 'other', appearances: 18, goals: 6 };
+  const records = Array.from({ length: 12 }, (_, i) => ({ id: 'm'+i, teamId: 'old', leagueId: 'one', season: 2021 }));
+  const rows = reconcileCareerHistory([original, former], [...records, ...records, { ...records[0], id: 'm13', teamId: 'other' }]);
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toMatchObject({ appearances: 12, goals: 25, partialAppearances: true });
+  expect(appearanceLabel(rows[0])).toBe('≥12');
+  expect(rows[1]).toEqual(former);
+  expect(appearanceLabel(rows[1])).toBe(18);
+  expect(original.appearances).toBe(0);
+});
+
+test('goals alone do not manufacture a match count and a roster alone does not imply a game', () => {
+  const [unrecorded, unused] = reconcileCareerHistory([
+    { season: 2011, teamId: 'one', appearances: 0, goals: 4 },
+    { season: 2012, teamId: 'two', appearances: 0, goals: 0 },
+  ], []);
+  expect(appearanceLabel(unrecorded)).toBe('—');
+  expect(appearanceLabel(unused)).toBe(0);
 });

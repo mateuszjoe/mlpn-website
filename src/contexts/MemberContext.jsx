@@ -14,6 +14,8 @@ export function MemberProvider({ children }) {
   const [loading, setLoading] = useState(Boolean(memberClient));
   const [providers, setProviders] = useState({ google: false, facebook: false });
   const [providersLoading, setProvidersLoading] = useState(Boolean(memberClient));
+  const [providerError, setProviderError] = useState(false);
+  const [providerAttempt, setProviderAttempt] = useState(0);
   const [authError, setAuthError] = useState('');
   const [pendingProvider, setPendingProvider] = useState('');
   const [saving, setSaving] = useState(false);
@@ -47,11 +49,20 @@ export function MemberProvider({ children }) {
         setLoading(false);
         if (callback) finishMemberCallback();
       });
-    fetchMemberProviders().then(value => { if (active) setProviders(value); })
-      .catch(() => { if (active) setAuthError('Nie udało się połączyć z logowaniem. Odśwież stronę i spróbuj ponownie.'); })
-      .finally(() => { if (active) setProvidersLoading(false); });
     return () => { active = false; subscription.unsubscribe(); };
   }, []);
+
+  // Checking available providers is passive. Only a failed sign-in should open the dialog.
+  useEffect(() => {
+    if (!memberClient) return undefined;
+    let active = true;
+    setProvidersLoading(true);
+    setProviderError(false);
+    fetchMemberProviders().then(value => { if (active) setProviders(value); })
+      .catch(() => { if (active) setProviderError(true); })
+      .finally(() => { if (active) setProvidersLoading(false); });
+    return () => { active = false; };
+  }, [providerAttempt]);
 
   const signIn = async provider => {
     if (!memberClient || !['google', 'facebook'].includes(provider) || !providers[provider]) {
@@ -158,6 +169,7 @@ export function MemberProvider({ children }) {
 
   return <MemberContext.Provider value={{
     user, loading, configured: Boolean(memberClient), providers, providersLoading, authError,
+    providerError, retryProviders: () => setProviderAttempt(attempt => attempt + 1),
     clearAuthError: () => setAuthError(''), pendingProvider, signIn, signOut,
     profile: getMemberProfile(user),
     teamId: user?.user_metadata?.mlpn_preview_team_id || null, saveTeam, saveProfile, saving, saveError,

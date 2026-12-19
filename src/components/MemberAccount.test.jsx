@@ -55,6 +55,27 @@ test('the account fetches current-season teams only while open and signed in', a
   expect(fetchActiveSeasonTeams).toHaveBeenCalledTimes(1);
 });
 
+test('login copy follows the action rather than suggesting a team during the quiz', async () => {
+  member.user = null;
+  await render({ purpose: 'quiz' });
+  expect(host.textContent).toContain('zagrać w Quiz MLPN');
+  expect(host.textContent).not.toContain('drużynę');
+  await render({ purpose: 'team' });
+  expect(host.textContent).toContain('zapisać swoją drużynę');
+  await render({ purpose: 'account' });
+  expect(host.textContent).not.toMatch(/drużynę|Quiz/);
+});
+
+test('a provider lookup failure offers retry inside the dialog without opening it or mentioning a preview', async () => {
+  member = { ...member, user: null, providers: {}, providerError: true, retryProviders: jest.fn() };
+  await render({ open: false });
+  expect(props.onOpen).not.toHaveBeenCalled();
+  await render();
+  expect(host.textContent).not.toContain('podglądzie');
+  await click([...host.querySelectorAll('button')].find(button => button.textContent === 'Spróbuj ponownie'));
+  expect(member.retryProviders).toHaveBeenCalledTimes(1);
+});
+
 test('drafts survive an auth refresh and reset when the account is reopened', async () => {
   await render();
   await change(nameInput(), 'Nowa nazwa');

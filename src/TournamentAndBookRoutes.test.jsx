@@ -30,6 +30,19 @@ test('the tournament console stays in the admin panel after a page refresh', () 
   expect(buildRouteUrl({ ...state, currentSeason: state.season })).toBe('/admin/turnieje?sezon=2026');
 });
 
+test('a shared match with no query uses only metadata for the matching id', () => {
+  const entry = document.createElement('meta');
+  entry.name = 'mlpn-match-season';
+  entry.dataset.matchId = 'm1';
+  entry.content = '2021';
+  document.head.appendChild(entry);
+  try {
+    expect(visit('/mecz/m1/').season).toBe(2021);
+    expect(visit('/mecz/m1?sezon=2026').season).toBe(2026);
+    expect(visit('/mecz/m2/').season).toBeFalsy();
+  } finally { entry.remove(); }
+});
+
 test.each([
   ['turnieje', TOURNAMENT_PUBLIC_CONTEXT],
   [TOURNAMENT_PREVIEW_SLUG, TOURNAMENT_PREVIEW_CONTEXT],

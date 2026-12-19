@@ -3,7 +3,7 @@ import fixtures from './halinowCup2026Fixtures';
 const { slug, date, teams, groups, matches } = fixtures;
 
 export const halinowCup2026 = {
-  id: slug, slug, name: 'Halinów Cup 2026', date, location: 'Halinów', timezone: 'Europe/Warsaw',
+  id: slug, slug, name: fixtures.name, date, location: 'Halinów', timezone: 'Europe/Warsaw',
   status: 'upcoming', isDemo: false, isManaged: true, rulesConfirmed: false, rules: {},
   schedulePartial: false, singleCourt: true, teams, groups, matches,
 };

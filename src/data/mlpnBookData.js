@@ -28,7 +28,7 @@ const snapshot = {
     { title: "Sezon zawodnika", text: "Historia profilu w obecnej bazie bywa rozdzielona pomiędzy kilka wpisów i nie jest kompletnym rejestrem kariery. Rekord 24 edycji Kamila Szlejzera opiera się na źródłowym wpisie bramkowym z każdego roku, a nie na samym zgłoszeniu do kadry. Inni zawodnicy mogą mieć taki sam staż." },
     { title: "Serie i puste miejsca", text: "Historyczne serie porównujemy pomiędzy sezonami, ale każdy wynik dotyczy serii w ramach jednego sezonu. Wliczamy rozstrzygnięcia administracyjne. Puste miejsca w terminarzu nie są remisami 0:0; brak dat lub wyników wyklucza daną serię z tego porównania. Serie przechodzące pomiędzy sezonami wymagają osobnego audytu." },
     { title: "Archiwum w budowie", text: "Część historycznych protokołów jest niepełna, a wpisy strzelców bywają powielone. Dopóki ich nie zweryfikujemy, nie przedstawiamy sumy goli zawodnika z całej kariery jako pewnego rekordu." },
-    { title: "Stan na 21 listopada 2026", text: "To podgląd Księgi z zapisanym zestawieniem danych. Rekordy nie aktualizują się jeszcze automatycznie. Każdy ranking zachowuje własne źródło i definicję." },
+    { title: "Stan na 21 listopada 2026", text: "Rekordy przedstawiają stan danych na dzień zestawienia. Przy każdym rankingu znajdziesz jego źródło i sposób liczenia." },
   ],
 };
 

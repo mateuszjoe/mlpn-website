@@ -133,7 +133,7 @@ function AccountProfileForm({ member, activeSeason }) {
   </form>;
 }
 
-export default function MemberAccount({ darkMode, open, onOpen, onClose, activeSeason }) {
+export default function MemberAccount({ darkMode, open, onOpen, onClose, activeSeason, purpose }) {
   const member = useMember();
   const [signingOut, setSigningOut] = useState(false);
   const rawName = accountName(member);
@@ -157,7 +157,8 @@ export default function MemberAccount({ darkMode, open, onOpen, onClose, activeS
             try { await member.signOut(); } finally { setSigningOut(false); }
           }}><LogOut size={18} />{signingOut ? 'Wylogowywanie…' : 'Wyloguj się'}</button>
         </> : <>
-          <p>Zaloguj się, aby zapisać swoją drużynę.</p>
+          {purpose === 'quiz' && <p>Zaloguj się, aby zagrać w Quiz MLPN i zapisać wynik w rankingu.</p>}
+          {purpose === 'team' && <p>Zaloguj się, aby zapisać swoją drużynę.</p>}
           <button type="button" className="mlpn-member-provider" onClick={() => member.signIn('google')}
             disabled={member.loading || member.providersLoading || !member.providers?.google || Boolean(member.pendingProvider)}>
             <GoogleMark />{member.pendingProvider === 'google' ? 'Łączenie z Google…' : 'Kontynuuj z Google'}
@@ -166,8 +167,11 @@ export default function MemberAccount({ darkMode, open, onOpen, onClose, activeS
             disabled={member.loading || member.providersLoading || !member.providers?.facebook || Boolean(member.pendingProvider)}>
             <Facebook size={20} aria-hidden="true" />{member.pendingProvider === 'facebook' ? 'Łączenie z Facebookiem…' : 'Kontynuuj z Facebookiem'}
           </button>
-          {member.providersLoading ? <p role="status">Sprawdzanie logowania…</p> : <>
-            {!member.providers?.google && !member.providers?.facebook ? <p role="status">Logowanie Google i Facebook nie jest jeszcze uruchomione w podglądzie.</p>
+          {member.providersLoading ? <p role="status">Sprawdzanie logowania…</p> : member.providerError ? <>
+            <p className="mlpn-member-error" role="alert">Nie udało się sprawdzić metod logowania.</p>
+            <button type="button" className="mlpn-member-provider" onClick={member.retryProviders}>Spróbuj ponownie</button>
+          </> : <>
+            {!member.providers?.google && !member.providers?.facebook ? <p role="status">Logowanie jest obecnie niedostępne.</p>
               : !member.providers?.google ? <p>Logowanie Google nie jest jeszcze dostępne.</p>
                 : !member.providers?.facebook ? <p>Logowanie Facebook nie jest jeszcze dostępne.</p> : null}
           </>}
