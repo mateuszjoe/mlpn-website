@@ -78,12 +78,13 @@ export default function AdminPanel({ darkMode, goHome, activeSection = "dashboar
   });
 
   useEffect(() => {
-    if (!adminMenu.length) return;
+    // Keep the requested tournament URL while the staff login/profile is pending.
+    if (!adminMenu.length || (adminSection === "tournaments" && (loading || !user))) return;
     const isCurrentSectionAvailable = adminMenu.some((item) => item.id === adminSection);
     if (!isCurrentSectionAvailable) {
       setAdminSection(adminMenu[0].id);
     }
-  }, [adminMenu, adminSection]);
+  }, [adminMenu, adminSection, loading, user, setAdminSection]);
 
   if (!user) {
     return <AdminLogin darkMode={darkMode} />;
