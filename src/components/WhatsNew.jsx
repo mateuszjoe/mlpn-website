@@ -7,7 +7,7 @@ export const WHATS_NEW_VERSION = '2026-11-remaster-games';
 export const WHATS_NEW_STORAGE_KEY = 'mlpn-preview:whats-new:seen';
 
 const features = [
-  { Icon: Gamepad2, title: 'Typer, Quiz MLPN i Fantasy liga', text: 'Typuj wyniki 1X2, odpowiadaj na czas i układaj własną ósemkę.' },
+  { Icon: Gamepad2, title: 'Quiz MLPN, Typer i Fantasy liga', text: 'W quizie masz 60 sekund na 5 pytań. Typer i Fantasy liga wrócą w kolejnym sezonie.' },
   { Icon: BookOpen, title: 'Księga MLPN', text: 'Historia ligi, rekordy, mistrzowie i statystyki z poprzednich sezonów.' },
   { Icon: LogIn, title: 'Logowanie przez Google i Facebooka', text: 'Zaloguj się i ustaw swój profil: nazwę, zdjęcie oraz drużynę.' },
   { Icon: Shield, title: 'Twoja drużyna i najbliższy mecz', text: 'Rywal, dzień i godzina spotkania — zawsze pod ręką, na górze strony.' },

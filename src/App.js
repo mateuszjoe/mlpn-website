@@ -4333,6 +4333,7 @@ function AppLoadingScreen({ darkMode, sponsor }) {
 
   return (
     <div
+      data-nosnippet=""
       lang="pl-PL"
       translate="no"
       className={classNames(
@@ -5889,7 +5890,7 @@ export default function App() {
 
   if (dataError) {
     return (
-      <div className="min-h-screen bg-gray-900 flex items-center justify-center">
+      <div key="season-error" data-nosnippet="" className="min-h-screen bg-gray-900 flex items-center justify-center">
         <div className="text-center max-w-md mx-auto p-6">
           <div className="text-4xl mb-4">⚠️</div>
           <div className="text-white text-lg mb-2">Błąd połączenia</div>
@@ -6279,9 +6280,9 @@ export default function App() {
             }}
             onOpenTeam={team => { setCurrentSeason(defaultSeason); openTeam(team); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
             onOpenMatch={id => { setCurrentSeason(defaultSeason); openMatchPage(id); }} />}
-          {activeContext === "home" && pollVotes.error && <p role="alert" className="mb-3 text-red-600">{pollVotes.error}</p>}
+          {activeContext === "home" && pollVotes.error && <div data-nosnippet="" role="alert" className="mb-3 text-red-600">{pollVotes.error}</div>}
           {dataRefreshError && (
-            <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+            <div data-nosnippet="" role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
               <span>Nie udało się odświeżyć danych. Wyświetlamy ostatnio pobrane wyniki.</span>
               <button type="button" onClick={refreshData} className="font-bold underline">Spróbuj ponownie</button>
             </div>
@@ -11499,7 +11500,7 @@ class HomePageErrorBoundary extends React.Component {
       const { darkMode } = this.props;
       return (
         <Card darkMode={darkMode}>
-          <div className="space-y-3 text-center py-6">
+          <div data-nosnippet="" className="space-y-3 text-center py-6">
             <div className="text-xl font-extrabold">Strona główna chwilowo nie mogła się załadować</div>
             <div className={classNames("text-sm", darkMode ? "text-gray-400" : "text-gray-600")}>
               Odśwież widok albo wróć tutaj ponownie. Zabezpieczyłem ekran, żeby aplikacja nie przechodziła już w czarne tło.
@@ -11562,7 +11563,7 @@ class HomeSectionErrorBoundary extends React.Component {
       const { darkMode, sectionTitle } = this.props;
       return (
         <Card darkMode={darkMode}>
-          <div className="space-y-2 py-4 text-center">
+          <div data-nosnippet="" className="space-y-2 py-4 text-center">
             <div className="text-lg font-extrabold">
               Nie udało się załadować sekcji: {sectionTitle || "strona główna"}
             </div>
@@ -11608,7 +11609,7 @@ class PageRenderErrorBoundary extends React.Component {
       const { darkMode } = this.props;
       return (
         <Card darkMode={darkMode}>
-          <div className="space-y-3 text-center py-6">
+          <div data-nosnippet="" className="space-y-3 text-center py-6">
             <div className="text-xl font-extrabold">Ten widok chwilowo nie mógł się załadować</div>
             <div className={classNames("text-sm", darkMode ? "text-gray-400" : "text-gray-600")}>
               Zabezpieczyłem stronę, żeby błąd nie kończył się już pustym czarnym ekranem.

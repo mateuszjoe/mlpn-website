@@ -47,7 +47,7 @@ async function requestSchedule(method = 'GET', value) {
 
 export function useTyperSchedule(enabled = true) {
   const local = enabled && (isLocalTyperPreview() || isReviewTyperPreview());
-  const [schedule, setSchedule] = useState(() => local || !enabled ? emptyTyperSchedule() : cleanTyperSchedule(reviewSchedule));
+  const [schedule, setSchedule] = useState(emptyTyperSchedule);
   const [loading, setLoading] = useState(local);
   const [error, setError] = useState('');
   const [storageError, setStorageError] = useState(false);

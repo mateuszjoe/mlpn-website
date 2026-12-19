@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Trophy, Users, CircleHelp, Gamepad2, Shield, Shirt, Star, Check, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Trophy, Users, CircleHelp, Gamepad2, Shield, Shirt, Star, Check, ArrowRight, ArrowLeft, CalendarClock } from 'lucide-react';
 import TyperGame from '../components/games/TyperGame';
 import PilotTyper from '../components/games/PilotTyper';
 import TyperOrganizer from '../components/games/TyperOrganizer';
@@ -61,6 +61,7 @@ function QuizIllustration() {
 }
 
 const EMPTY = [];
+const NEXT_SEASON = 'Kolejny sezon wkrótce';
 
 export default function GamesPage({ darkMode = false, route = 'home', season = 2026, matches = EMPTY, fixtures = EMPTY, dataReady = true, onNavigate, onOpenAccount }) {
   const selected = normalizeGameRoute(route);
@@ -68,12 +69,17 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
   const weeklyQuiz = process.env.REACT_APP_WEEKLY_QUIZ === 'true' && !IS_SIMULATION &&
     process.env.REACT_APP_REVIEW_PREVIEW !== 'true' && member.configured;
   const pilotUrl = process.env.REACT_APP_PILOT_TYPER_URL;
-  const practiceTyper = selected === 'typer' && !pilotUrl;
+  // The practice games use historical results. Only previews may offer them.
+  const preview = isTyperPreview();
+  const isWaiting = id => !preview && (id === 'fantasy' || (id === 'typer' && !pilotUrl));
+  const waiting = isWaiting(selected);
+  const practiceTyper = selected === 'typer' && preview && !pilotUrl;
+  const practiceFantasy = selected === 'fantasy' && preview;
   const game = GAMES.find(item => item.id === selected);
-  const rounds = useMemo(() => buildPracticeRounds(matches, fixtures, season), [matches, fixtures, season]);
-  const { schedule, saveRound, storageError: scheduleStorageError, loading: scheduleLoading, error: scheduleError, retry: retrySchedule } = useTyperSchedule(!pilotUrl);
+  const rounds = useMemo(() => preview ? buildPracticeRounds(matches, fixtures, season) : EMPTY, [preview, matches, fixtures, season]);
+  const { schedule, saveRound, storageError: scheduleStorageError, loading: scheduleLoading, error: scheduleError, retry: retrySchedule } = useTyperSchedule(practiceTyper);
   const typerReady = dataReady && !scheduleLoading && !scheduleError;
-  const typerPool = useMemo(() => dataReady ? buildTyperMatchPool(matches, fixtures, season) : [], [matches, fixtures, season, dataReady]);
+  const typerPool = useMemo(() => preview && dataReady ? buildTyperMatchPool(matches, fixtures, season) : EMPTY, [preview, matches, fixtures, season, dataReady]);
   const simulationSchedule = useMemo(() => buildSimulationTyperSchedule(typerPool, season, SIMULATION_DATE), [typerPool, season]);
   const effectiveSchedule = useMemo(() => IS_SIMULATION && !schedule.rounds.length
     ? simulationSchedule : schedule, [schedule, simulationSchedule]);
@@ -87,7 +93,7 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
   const [fantasy, setFantasy] = useState({ key: '', status: 'idle', players: [], rounds: [] });
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (selected !== 'fantasy' || !dataReady || (fantasy.key === sourceKey && fantasy.status === 'ready')) return undefined;
+    if (!practiceFantasy || !dataReady || (fantasy.key === sourceKey && fantasy.status === 'ready')) return undefined;
     let cancelled = false;
     setFantasy({ key: sourceKey, status: 'loading', players: [], rounds: [] });
     Promise.all([
@@ -101,7 +107,7 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
       });
     return () => { cancelled = true; };
     // Cache the report pack until the season or available rounds change.
-  }, [selected, sourceKey, retry, dataReady]);
+  }, [practiceFantasy, sourceKey, retry, dataReady]);
   const navigate = (event, target) => {
     if (!onNavigate || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -114,10 +120,11 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
   return (
     <section className={`mlpn-games${darkMode ? ' is-dark' : ''}`} aria-label="Gry MLPN">
       {game && gameLink('home', <><ArrowLeft size={16} />Wszystkie gry</>, 'mlpn-games-back')}
-      <header className={`mlpn-games-heading${game ? ' mlpn-games-heading--playing' : ''}`}>
+      <header className={`mlpn-games-heading${waiting ? ' mlpn-games-heading--break' : game ? ' mlpn-games-heading--playing' : ''}`}>
         <div>
           <span className="mlpn-games-eyebrow">{game ? 'Gry MLPN' : 'Typer · Fantasy · Quiz'}</span>
           <h1>{game ? game.name : 'Gry MLPN'}<span className="mlpn-games-title-dot">.</span></h1>
+          {waiting && <p className="mlpn-games-next-season"><CalendarClock size={23} aria-hidden="true" />{NEXT_SEASON}</p>}
         </div>
         <div className="mlpn-games-header-art" aria-hidden="true">
           <span className="mlpn-games-orbit" />
@@ -125,7 +132,7 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
           <Star className="mlpn-games-header-star" size={24} fill="currentColor" />
         </div>
       </header>
-      {!(weeklyQuiz && selected === 'quiz') && <p className="mlpn-games-practice-note">{pilotUrl && selected === 'typer'
+      {(!game ? preview : !waiting && !(weeklyQuiz && selected === 'quiz')) && <p className="mlpn-games-practice-note">{pilotUrl && selected === 'typer'
         ? 'Kolejka testowa · Twój typ zobaczysz również w aplikacji MLPN po zalogowaniu na to samo konto.'
         : weeklyQuiz && !game ? (pilotUrl ? 'Quiz i Typer zapisują wyniki na koncie. Fantasy działa w tej przeglądarce.'
           : 'Quiz ma wspólny ranking. Typer i Fantasy działają w trybie treningowym.')
@@ -147,9 +154,13 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
                 <Icon className="mlpn-games-icon" size={24} strokeWidth={1.8} aria-hidden="true" />
                 <h2>{name}</h2>
               </div>
-              <p>{weeklyQuiz && id === 'quiz' ? '5 pytań w 60 sekund. Nowy zestaw w każdą środę o 20:00.'
-                : pilotUrl && id === 'typer' ? 'Wybierz zwycięzcę lub remis w kolejce testowej.' : description}</p>
-              {gameLink(id, <>Zagraj <span className="sr-only">— {name}</span><ArrowRight size={17} /></>, 'mlpn-games-play')}
+              {isWaiting(id) ? (
+                <span className="mlpn-games-status"><CalendarClock size={18} aria-hidden="true" />{NEXT_SEASON}</span>
+              ) : <>
+                <p>{weeklyQuiz && id === 'quiz' ? '5 pytań w 60 sekund. Nowy zestaw w każdą środę o 20:00.'
+                  : pilotUrl && id === 'typer' ? 'Wybierz zwycięzcę lub remis w kolejce testowej.' : description}</p>
+                {gameLink(id, <>Zagraj <span className="sr-only">— {name}</span><ArrowRight size={17} /></>, 'mlpn-games-play')}
+              </>}
             </div>
           </article>
         ))}
@@ -157,11 +168,11 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
       {selected === 'typer' && pilotUrl && <PilotTyper apiUrl={pilotUrl} onOpenAccount={onOpenAccount} />}
       {practiceTyper && (!dataReady || scheduleLoading) && <p className="mlpn-games-loading" role="status">Ładowanie spotkań sezonu…</p>}
       {practiceTyper && scheduleError && <div className="mlpn-games-loading" role="alert"><p>{scheduleError}</p><button type="button" onClick={retrySchedule}>Spróbuj ponownie</button></div>}
-      {practiceTyper && typerReady && isTyperPreview() && <div className="mlpn-games-organizer-link">
+      {practiceTyper && typerReady && <div className="mlpn-games-organizer-link">
         <button type="button" onClick={() => setOrganizerOpen(value => !value)}>{organizerOpen ? 'Wróć do typowania' : 'Panel organizatora — podgląd'}</button>
       </div>}
       {practiceTyper && typerReady && IS_SIMULATION && <p className="mlpn-games-practice-note">Testowy zestaw: 5 najbliższych spotkań · 1 hit.</p>}
-      {practiceTyper && typerReady && (organizerOpen && isTyperPreview() ? <TyperOrganizer key={season} season={season} pool={typerPool} schedule={effectiveSchedule}
+      {practiceTyper && typerReady && (organizerOpen ? <TyperOrganizer key={season} season={season} pool={typerPool} schedule={effectiveSchedule}
         onSave={saveRound} onClose={() => setOrganizerOpen(false)} storageError={scheduleStorageError} /> : <TyperGame rounds={typerRounds} />)}
       {selected === 'quiz' && weeklyQuiz && (member.loading
         ? <p className="mlpn-games-loading" role="status">Ładowanie quizu…</p>
@@ -169,12 +180,12 @@ export default function GamesPage({ darkMode = false, route = 'home', season = 2
       {selected === 'quiz' && !weeklyQuiz && (!isSimulatedSeason || dataReady) && <QuizGame key={isSimulatedSeason ? `${season}:${quizRound}` : season} season={season}
         {...(isSimulatedSeason ? { roundNumbers: quizRoundNumbers, currentRound: quizRound } : {})} />}
       {selected === 'quiz' && isSimulatedSeason && !dataReady && <p className="mlpn-games-loading" role="status">Ładowanie kolejki quizu…</p>}
-      {selected === 'fantasy' && (fantasy.key !== sourceKey || fantasy.status === 'idle' || fantasy.status === 'loading') &&
+      {practiceFantasy && (fantasy.key !== sourceKey || fantasy.status === 'idle' || fantasy.status === 'loading') &&
         <div className="mlpn-games-loading" role="status">Ładowanie zawodników i protokołów meczowych…</div>}
-      {selected === 'fantasy' && fantasy.key === sourceKey && fantasy.status === 'error' && <div className="mlpn-games-loading" role="alert">
+      {practiceFantasy && fantasy.key === sourceKey && fantasy.status === 'error' && <div className="mlpn-games-loading" role="alert">
         <p>Nie udało się pobrać danych do fantasy.</p><button type="button" onClick={() => setRetry(value => value + 1)}>Spróbuj ponownie</button>
       </div>}
-      {selected === 'fantasy' && fantasy.key === sourceKey && fantasy.status === 'ready' && <FantasyGame key={season} players={fantasy.players} rounds={fantasy.rounds} coverage={fantasy.coverage} />}
+      {practiceFantasy && fantasy.key === sourceKey && fantasy.status === 'ready' && <FantasyGame key={season} players={fantasy.players} rounds={fantasy.rounds} coverage={fantasy.coverage} />}
     </section>
   );
 }

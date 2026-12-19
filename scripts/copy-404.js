@@ -31,7 +31,7 @@ function writeEntry(route, source) {
 const callbackHtml = html.replace(/<head>/i, '<head><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">');
 writeEntry("auth/callback", callbackHtml);
 if (!reviewOnly) writeEntry("auth/staff-callback", callbackHtml);
-writeEntry("gry/quiz", html);
+for (const route of ["gry", "gry/typer", "gry/fantasy", "gry/quiz"]) writeEntry(route, html);
 
 // Keep old shared links unlisted even before the SPA loads.
 writeEntry(config.slug, createBookPreviewHtml(html));

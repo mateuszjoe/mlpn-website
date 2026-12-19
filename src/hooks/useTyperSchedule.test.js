@@ -18,14 +18,12 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); api.restore(); jest.restoreAllMocks(); jest.useRealTimers(); });
 const render = async () => act(async () => root.render(<><Probe /><Probe index={1} /></>));
 
-test('production uses the five practice matches with one hit without the local server', async () => {
+test('production never publishes the sample matches from the review site', async () => {
   const prev = process.env.NODE_ENV;
   try {
     process.env.NODE_ENV = 'production';
     await render();
-    const round = stores[0].schedule.rounds[0];
-    expect(round.matchIds).toHaveLength(5);
-    expect(round.matchIds).toContain(round.hitMatchId);
+    expect(stores[0].schedule).toEqual(emptyTyperSchedule());
     expect(api.fetch).not.toHaveBeenCalled();
   } finally { process.env.NODE_ENV = prev; }
 });
